@@ -1,0 +1,16 @@
+# build do frontend: gerado no Dockerfile, não versionado
+/internal/web/dist/*
+!/internal/web/dist/.gitkeep
+/web/node_modules/
+/web/dist/
+
+# binário e dados locais
+/painel
+/bin/
+/dados/
+*.db
+*.db-shm
+*.db-wal
+
+# config com senha de verdade (o exemplo é versionado)
+/config.toml

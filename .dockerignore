@@ -1,0 +1,10 @@
+.git
+web/node_modules
+web/dist
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+docs/capturas
+dados
+*.db
+*.db-*
+config.toml
