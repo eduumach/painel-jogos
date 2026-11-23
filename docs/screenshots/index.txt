@@ -5,6 +5,7 @@
 05-activity-light.png
 06-settings-light.png
 07-new-server-light.png
+09-mods-light.png
 08-new-filled-light.png
 01-signin-mobile.png
 02-servers-mobile.png
@@ -13,6 +14,7 @@
 05-activity-mobile.png
 06-settings-mobile.png
 07-new-server-mobile.png
+09-mods-mobile.png
 08-new-filled-mobile.png
 01-signin-dark.png
 02-servers-dark.png
@@ -21,4 +23,5 @@
 05-activity-dark.png
 06-settings-dark.png
 07-new-server-dark.png
+09-mods-dark.png
 08-new-filled-dark.png

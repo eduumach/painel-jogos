@@ -657,3 +657,158 @@ banco — com o Edu jogando. Fica para uma janela em que o painel possa parar.
 | `internal/store/servers_test.go` → `TestCreateRemoveCreateSamePort` | remover libera a porta e o id na hora |
 | `internal/manager/create_test.go` | o mesmo ciclo pelo caminho real, mais o conflito de porta nomeado e o consentimento para reaproveitar mundo |
 | `tools/uitest/` (`make test-ui`) | o ciclo inteiro pela interface, num navegador de verdade |
+
+---
+
+## 12. Fase 2: mods, pack do cliente e MCP (23/11)
+
+Servidor de teste próprio: **`lab-de-mods`**, FABRIC 1.21.4, porta 25569.
+O `SingularCafe61` não foi tocado em nenhum momento.
+
+### Mods pela tela
+
+Aba **Mods** no detalhe do servidor, que só liga quando o loader aceita mod.
+Busca no Modrinth filtrada por loader e versão, com o lado de cada mod à
+vista. Aplicar escreve o ambiente e **recria o container**.
+
+```
+$ POST /api/servers/lab-de-mods/mods  (quatro vezes, pela tela)
+  fabric-api   optional/optional
+  lithium      optional/optional
+  sodium       required/unsupported   <- só cliente
+  ledger       unsupported/required   <- só servidor
+
+$ POST /api/servers/lab-de-mods/mods/apply
+MODRINTH_PROJECTS=fabric-api,ledger,lithium,sodium
+MODRINTH_DOWNLOAD_DEPENDENCIES=required
+msg="container recriado" server=lab-de-mods reason="aplicando 4 mod(s)"
+```
+
+Os `.jar` dentro do container depois de aplicar:
+
+```
+$ docker exec painel-lab-de-mods ls -la /data/mods/
+-rw-rw-r-- 1 minecraft minecraft  2149128 fabric-api-0.119.4+1.21.4.jar
+-rw-rw-r-- 1 minecraft minecraft  8142878 fabric-language-kotlin-1.14.2+kotlin.2.4.21.jar
+-rw-rw-r-- 1 minecraft minecraft 18027239 ledger-1.3.7-fix.jar
+-rw-rw-r-- 1 minecraft minecraft   797555 lithium-fabric-0.15.3+mc1.21.4.jar
+-rw-rw-r-- 1 minecraft minecraft  1306799 sodium-fabric-0.6.13+mc1.21.4.jar
+```
+
+O `fabric-language-kotlin` entrou sozinho: é dependência do Ledger, e o
+`MODRINTH_DOWNLOAD_DEPENDENCIES=required` trouxe junto.
+
+E o servidor subindo com eles:
+
+```
+[mc-image-helper] Including required dependency 'Fabric Language Kotlin ...' of project 'Ledger'
+[00:29:42] [main/INFO]: Loading 75 mods:
+	- fabric-api 0.119.4+1.21.4
+	- fabricloader 0.20.1
+	- ledger 1.3.7-fix
+	- lithium 0.15.3+mc1.21.4
+[00:29:54] [main/INFO]: Initializing Ledger 1.3.7-fix
+[00:30:16] [Server thread/INFO]: Done (14.378s)! For help, type "help"
+```
+
+### CurseForge
+
+O Edu pediu no meio do caminho. Entrou como **segunda fonte, com a chave de
+cada instalação**: campo em Configurações, chave guardada no banco, passada
+ao container como `CF_API_KEY` junto com `CURSEFORGE_FILES`, e nunca devolvida
+para a tela. Sem chave, a busca no CurseForge responde o que tem que
+responder:
+
+```
+GET /api/curseforge                                   {"configured":false}
+GET .../mods/search?q=jei&source=curseforge
+  {"error":"o CurseForge precisa de uma chave de API: ponha a sua em Configurações"}
+```
+
+### O pack do cliente
+
+```
+$ curl .../api/servers/lab-de-mods/mrpack -o lab.mrpack
+Content-Type: application/x-modrinth-modpack+zip
+Content-Disposition: attachment; filename="lab-de-mods-1.21.4.mrpack"
+X-Pack-Included: fabric-api,lithium,sodium
+
+conteúdo do zip: modrinth.index.json, overrides/
+dependencies: {"fabric-loader": "0.20.1", "minecraft": "1.21.4"}
+arquivos: 3
+  mods/fabric-api-0.119.4+1.21.4.jar   env={client:optional, server:optional}
+  mods/lithium-fabric-0.15.3+mc1.21.4.jar  env={client:optional, server:optional}
+  mods/sodium-fabric-0.6.13+mc1.21.4.jar   env={client:required, server:unsupported}
+  (cada um com sha1, sha512, fileSize e a URL do cdn.modrinth.com)
+```
+
+**`ledger` ficou de fora**, que é o ponto: é `client_side: unsupported`, e um
+mod de servidor dentro do pack quebra a importação de quem instala.
+
+O botão **Link para a galera** cria um token de escopo `pack` — serve só para
+baixar aquele pack, é revogável, e é a única rota que aceita o token na URL,
+porque um link de download aberto no navegador não manda cabeçalho.
+
+### Servidor MCP
+
+```
+$ POST /mcp  sem Authorization                        -> 401
+$ POST /mcp  initialize
+{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},
+ "serverInfo":{"name":"painel-jogos","version":"fase1"}}
+
+$ POST /mcp  tools/list   -> 13 ferramentas, cada uma dizendo o escopo
+```
+
+A trava de caminho, testada contra o painel no ar:
+
+```
+../../etc/passwd        -> só dá para mexer em config/ e datapacks/ — "etc" está fora
+world/level.dat         -> "world" está fora
+server.properties       -> "server.properties" está fora
+datapacks/../../etc/x   -> "etc" está fora
+```
+
+Escrevendo um datapack pelo MCP e provando que o jogo enxergou:
+
+```
+$ write_file datapacks/historia/pack.mcmeta                      gravado (103 bytes)
+$ write_file datapacks/historia/data/historia/function/inicio.mcfunction  gravado (27 bytes)
+
+caiu em:  <dados>/world/datapacks/historia/pack.mcmeta
+          <dados>/world/datapacks/historia/data/historia/function/inicio.mcfunction
+
+$ rcon reload          -> Reloading!
+$ rcon datapack list   -> There are 6 data pack(s) enabled: [vanilla (built-in)],
+                          [fabric (Fabric mod)], ..., [file/historia (world)]
+$ rcon function historia:inicio -> Running function historia:inicio
+```
+
+`datapacks/` é mapeado para dentro do mundo porque é onde o Minecraft procura,
+sem que o resto do mundo fique ao alcance.
+
+### Registrar no Claude Code
+
+```sh
+claude mcp add --transport http painel-jogos \
+  http://100.64.242.108:8099/mcp \
+  --header "Authorization: Bearer pj_SEU_TOKEN"
+```
+
+### Estado no fim
+
+```
+painel: running healthy          LAN 200   Tailscale 200
+make test:    10 pacotes ok
+make test-ui: TUDO OK (criar -> remover -> criar na mesma porta)
+
+SingularCafe61: NEOFORGE 1.21.1, porta 25565, mundo 14M, 4 sessões no histórico
+lab-de-mods:    parado (exit 0), fica cadastrado para o Edu olhar a aba
+```
+
+### Uma coisa que o Edu fez no meio e vale registrar
+
+Às 03:30 ele removeu e recriou o `SingularCafe61` duas vezes pela tela,
+trocando de VANILLA para **NEOFORGE 1.21.1**. O mundo sobreviveu às duas
+vezes — é a proteção de pasta de dados funcionando, e o `level.dat` confirma
+1.21.1, casando com o loader novo. Nenhuma sessão do histórico se perdeu.

@@ -125,6 +125,26 @@ try {
         taken.push(file);
       }
 
+      // 09: a aba de mods, que precisa de um clique
+      if (target) {
+        await page.goto(`${BASE}/server/${target}`, { waitUntil: "networkidle2" });
+        await wait(1200);
+        const openedMods = await page.evaluate(() => {
+          const b = [...document.querySelectorAll("nav button")].find(
+            (x) => x.textContent.trim() === "Mods",
+          );
+          if (!b) return false;
+          b.click();
+          return true;
+        });
+        if (openedMods) {
+          await wait(2000);
+          const file = `09-mods-${suffix}.png`;
+          await shoot(page, file, size.width, size.height);
+          taken.push(file);
+        }
+      }
+
       // 08: formulário do template preenchido, para mostrar os campos
       await page.goto(`${BASE}/new`, { waitUntil: "networkidle2" });
       await wait(1200);

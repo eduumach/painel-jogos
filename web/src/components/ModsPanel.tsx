@@ -401,7 +401,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
           </div>
           <Button
             icon={<Package size={14} strokeWidth={1.9} />}
-            disabled={s.demo}
+            disabled={s.demo || (!pack && !setup.modpack)}
             onClick={async () => {
               setError("");
               try {
@@ -413,7 +413,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
               }
             }}
           >
-            {pack ? "Usar este modpack" : "Tirar o modpack"}
+            {pack ? "Usar este modpack" : "Tirar o modpack atual"}
           </Button>
         </div>
         {setup.modpack && (
