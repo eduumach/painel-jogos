@@ -1,0 +1,448 @@
+# Fase 1 — painel de jogos sob demanda (Minecraft)
+
+**Está no ar no dragon agora**, subindo sozinho depois de reboot.
+
+| | |
+|---|---|
+| painel | **http://192.168.24.150:8099** (LAN) · **http://100.64.242.108:8099** (Tailscale) |
+| porta do jogo | **25565** (faixa publicada: 25565–25570) |
+| senha | definida pelo Edu na própria tela, às 21:16 — ver "decisões" |
+| dados | `/home/edu/hd/jogos/painel/` (HD grande) |
+| código | branch `fase1-minecraft`, 4 commits, sem remote |
+
+Para o `jogo.dudu`: aponte para **192.168.24.150:8099** (ou o IP Tailscale).
+Eu não encostei em Pi-hole, Caddy, firewall nem roteador.
+
+---
+
+## 1. O que está funcionando
+
+Tudo abaixo foi rodado de verdade no dragon. As saídas reais estão na
+seção 2.
+
+| funcionalidade | situação |
+|---|---|
+| Lista de servidores com estado real lido do Docker | ✅ |
+| Estados parado / subindo / no ar / parando | ✅ "no ar" só quando o RCON responde |
+| Uptime, RAM em uso, jogadores online | ✅ |
+| Botões ligar / desligar / reiniciar com progresso | ✅ |
+| Jogadores por RCON `list` a cada 20s | ✅ |
+| Jogadores pelo log (`joined`/`left the game`) | ✅ código testado; **falta um cliente de Minecraft de verdade** (seção 5) |
+| Sessões no SQLite (servidor, jogador, entrou, saiu, duração) | ✅ |
+| Quem está online agora, histórico, total por jogador em 7/30 dias | ✅ |
+| Fecha sessão quando o servidor cai com gente dentro | ✅ |
+| Reconcilia pelo RCON quando o controlador reinicia | ✅ testado ao vivo |
+| Auto-desligar por inatividade, com motivo no histórico | ✅ testado ao vivo |
+| Carência depois de ligar | ✅ testada ao vivo |
+| "Sempre ligado" por servidor | ✅ |
+| Logs do container na tela, com atualização | ✅ |
+| Wake-on-connect com MOTD de "dormindo" | ✅ testado ao vivo |
+| Senha única no painel (bcrypt) + cookie | ✅ |
+| Criar servidor pela tela, a partir de template | ✅ |
+| Whitelist editável, aplicada por RCON sem reiniciar | ✅ |
+| Tokens de API com escopo | ✅ |
+| `.exe` de Windows | ✅ gera e é PE32+; **não testado rodando no Windows** |
+
+O painel e os servidores de jogo rodam **sem `sudo`** e **sem root dentro do
+container** (`user: 1000:1000` + grupo `docker`).
+
+---
+
+## 2. Saídas reais dos testes
+
+### 2.1 Primeira execução — sem arquivo de configuração
+
+```
+msg="painel-jogos iniciando" versao=fase1 sistema=linux/amd64 porta=8099 dados=/home/edu/hd/jogos/painel
+msg="docker ok" versao=28.3.2
+msg="primeira execução: abra o painel no navegador para definir a senha" endereco=http://localhost:8099
+msg="painel no ar" endereco=http://0.0.0.0:8099
+```
+
+```
+$ curl -s http://127.0.0.1:8099/api/eu
+{"autenticado": false, "configurado": false, "pode_configurar": true, "versao": "fase1"}
+
+$ curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8099/api/servidores
+503                      # sem senha definida, nada mais responde
+```
+
+O Edu definiu a senha pelo navegador, pelo Tailscale — o painel registrou:
+
+```
+msg="painel configurado: senha definida" remoto=100.64.242.108:53296
+```
+
+### 2.2 Criar servidor pelo template (validação inclusa)
+
+```
+$ POST /api/servidores  {"template":"minecraft","respostas":{"nome":"Sem Lista","whitelist":""}}
+{"erro":"o campo \"whitelist\" (Quem pode jogar (whitelist)) não pode ficar vazio"}
+
+$ POST /api/servidores  ... "tipo":"MINETEST" ...
+{"erro":"campo \"tipo\" (Tipo de servidor): \"MINETEST\" não está entre as opções
+         (VANILLA, PAPER, FABRIC, FORGE, NEOFORGE)"}
+
+$ POST /api/servidores  ... (válido)                                       -> 201
+  id: mc-teste
+  pasta_dados: /home/edu/hd/jogos/painel/servidores/mc-teste
+  porta_jogo: 25565   porta_publicada: True   wake_on_connect: True
+  whitelist: ['Edu', 'Rafa']
+  env: {'DIFFICULTY':'normal','MAX_PLAYERS':'10','MOTD':'Minecraft do dragon',
+        'TYPE':'VANILLA','VERSION':'1.21.4'}
+
+msg="gateway escutando" servidor=mc-teste porta=25565 wake_on_connect=true whitelist=2
+msg="servidor criado" servidor=mc-teste template=minecraft pasta=/home/edu/hd/jogos/painel/servidores/mc-teste
+```
+
+### 2.3 Wake-on-connect — as três situações
+
+```
+########## 1. Server List Ping (o que todo bot da internet faz) ##########
+versão   : dormindo
+MOTD     : §b§lDormindo§r §7— entre para ligar o servidor
+pong     : ok (0x1234)
+tempo    : 3 ms
+  estado: parado | container_existe: False      <-- NÃO ligou nada
+
+########## 2. login de quem NÃO está na whitelist ##########
+recusado depois de 0.2s:
+  Você não está na lista de quem pode jogar neste servidor.
+  Peça para o dono te adicionar.
+  estado: parado | container_existe: False      <-- NÃO ligou nada
+
+########## 3. login de quem ESTÁ na whitelist ##########
+início: 00:24:17
+recusado depois de 25.1s:
+  O servidor está ligando — isso leva cerca de um minuto.
+  Entre de novo em alguns segundos.
+fim:    00:24:43
+
+msg="gateway: acordando servidor" servidor=mc-teste jogador=Edu remoto=10.0.2.1
+msg="servidor ligado" servidor=mc-teste motivo="login de Edu (10.0.2.1)"
+msg="servidor pronto" servidor=mc-teste            # 29s depois
+```
+
+Com o servidor **no ar**, o gateway sai da frente e vira proxy:
+
+```
+$ ./ferramentas/mcping.py status 127.0.0.1 25565
+versão   : 1.21.4          <-- resposta do servidor de verdade
+MOTD     : Minecraft do dragon
+jogadores: 0/10
+
+$ ./ferramentas/mcping.py login 127.0.0.1 25565 Edu 769
+chegou Encryption Request depois de 0.0s
+  => o gateway costurou a conexão com o servidor de verdade
+```
+
+E, enquanto está subindo, o MOTD muda:
+
+```
+versão   : ligando
+MOTD     : §e§lLigando…§r §7espere alguns segundos e entre
+```
+
+### 2.4 Whitelist chegando no servidor
+
+```
+$ docker exec painel-mc-teste rcon-cli whitelist list
+There are 2 whitelisted player(s): Edu, Rafa
+
+$ cat .../servidores/mc-teste/whitelist.json
+[{"name":"Edu","uuid":"06435b91-..."},{"name":"Rafa","uuid":"7edb57fc-..."}]
+
+$ grep ... server.properties
+enforce-whitelist=true
+online-mode=true
+white-list=true
+enable-rcon=true
+server-port=25565        # interno: o container não publica porta nenhuma
+pause-when-empty-seconds=0
+```
+
+### 2.5 Carência e auto-desligar
+
+```
+container iniciado em: 2026-11-23T00:25:54Z     carência 5 min | inatividade 1 min
+00:27:38  estado=no_ar uptime=104s  vazio_ha=0s  jogadores=0
+00:28:38  estado=no_ar uptime=164s  vazio_ha=0s  jogadores=0
+00:29:38  estado=no_ar uptime=224s  vazio_ha=0s  jogadores=0
+          ^ passou de 1 min vazio e NÃO desligou: a carência está segurando
+
+msg="desligando por inatividade" servidor=mc-teste vazio_ha=1m0s
+msg="servidor desligado" servidor=mc-teste motivo="inatividade: vazio há 1m0s (limite de 1 min)"
+```
+
+E o mundo foi salvo direito antes de morrer:
+
+```
+[21:32:11] ThreadedAnvilChunkStorage: All dimensions are saved
+mc-server-runner  Done
+exit code: 0
+```
+
+### 2.6 Histórico que o painel gravou
+
+```
+00:16:44  painel_configurado           senha definida de 100.64.242.108:53296
+00:20:39  criado           mc-teste  do template "minecraft", pasta .../servidores/mc-teste
+00:20:47  login_recusado   mc-teste  Herobrine de 10.0.2.1 — fora da whitelist
+00:20:47  wake_on_connect  mc-teste  login de Edu (10.0.2.1)
+00:20:48  container_criado mc-teste  itzg/minecraft-server:latest em .../mc-teste
+00:20:48  ligado           mc-teste  login de Edu (10.0.2.1)
+00:21:39  pronto           mc-teste  servidor aceitando jogadores
+00:23:11  desligado        mc-teste  pedido pelo painel
+00:24:17  wake_on_connect  mc-teste  login de Edu (10.0.2.1)
+00:25:54  reiniciado       mc-teste  pedido pelo painel
+00:26:26  pronto           mc-teste  servidor aceitando jogadores
+00:32:12  desligado        mc-teste  inatividade: vazio há 1m0s (limite de 1 min)
+```
+
+### 2.7 Controlador reiniciando com o servidor de jogo no ar
+
+```
+msg="encerrando (sinal recebido)"
+msg="painel-jogos iniciando" ...
+msg="reconciliado: servidor no ar" servidor=mc-teste jogadores=[] sessoes_fechadas=0
+msg="gateway escutando" servidor=mc-teste porta=25565 wake_on_connect=true whitelist=2
+
+estado logo depois: no_ar | uptime 39s        <-- não voltou para "subindo"
+container do jogo: restarts: 0                <-- não foi reiniciado junto
+```
+
+### 2.8 Tokens de API com escopo
+
+```
+GET  /api/servidores        com token de escopo "ler"     -> 200
+POST .../ligar              com o mesmo token             -> 403
+   {"erro":"este token tem escopo \"ler\" e a operação pede \"operar\""}
+token inventado                                           -> 401
+token revogado                                            -> 401
+```
+
+### 2.9 Testes automatizados
+
+```
+$ make teste
+ok  painel-jogos/internal/dockersvc        # recriar container preserva o mundo
+ok  painel-jogos/internal/gerente          # sessões pelo log, reconciliação
+ok  painel-jogos/internal/jogos            # parse de log e de `list`
+ok  painel-jogos/internal/mcproto          # varint, handshake, status, login
+ok  painel-jogos/internal/modelo           # whitelist, validação
+ok  painel-jogos/internal/store            # sessões, totais, tokens, demo
+ok  painel-jogos/internal/templates        # template -> container
+```
+
+### 2.10 Consumo de RAM — o motivo de não usarmos Pterodactyl
+
+```
+$ docker stats --no-stream
+NAME              MEM USAGE / LIMIT     CPU %
+painel-jogos      5.0 MiB / 15.46GiB    0.00%     <-- em repouso
+painel-jogos      8.4 MiB / 15.46GiB    0.00%     <-- com 5 servidores cadastrados
+painel-mc-teste   1016 MiB / 15.46GiB   3.36%     <-- Minecraft 2G de heap, vazio
+```
+
+O RSS visto de dentro do processo é 18 MB (inclui o heap do Go já reservado);
+o `docker stats`, que desconta cache de arquivo, mostra 5–8 MB. Em qualquer
+uma das contas, **o controlador custa menos de 0,1% da RAM do dragon**.
+
+Um Pterodactyl equivalente seria: PHP-FPM + nginx + MySQL + Redis + wings,
+tranquilamente 600 MB a 1 GB antes de subir o primeiro servidor de jogo.
+
+---
+
+## 3. Wake-on-connect: o que escolhi e por quê
+
+**Implementei no próprio controlador.** Pesquisei as duas opções prontas, e
+as duas estão vivas (nov/2026): `timvisee/lazymc` (~887 ★, push jul/2026) e
+`joesturge/lazymc-docker-proxy` (~93 ★, push nov/2026).
+
+Não usei, principalmente por **conflito de dono do ciclo de vida**: a
+documentação do `lazymc-docker-proxy` diz que o container do jogo deve usar
+`restart: no` e ser "managed solely by the lazymc container". Só que aqui o
+dono do ciclo de vida é o painel — ele tem os botões, o cronômetro de
+inatividade, a carência, o "sempre ligado" e o histórico. Dois processos
+decidindo quando ligar e desligar o mesmo container brigam, e o cronômetro de
+inatividade vira ficção.
+
+Os outros motivos: a configuração do lazymc vive em labels de container
+(segunda fonte de verdade, fora do banco e da tela); seria um container a mais
+por grupo de servidores; e, o mais importante para o seu caso, **o pacote de
+login traz o nick do jogador** — é com ele que decidimos se vale acordar. Com
+o lazymc na frente, essa decisão e o registro de quem tentou ficariam fora do
+nosso alcance.
+
+A superfície de protocolo necessária é pequena e congelada desde a 1.7
+(handshake, Server List Ping, ping/pong, Disconnect do login): ~200 linhas em
+`internal/mcproto`, com testes.
+
+**O que isso custa, declarado:** o gateway é o único caminho de entrada, então
+com o painel fora do ar ninguém conecta (quem já está jogando continua, mas
+conexão nova não entra). E o servidor de Minecraft vê o IP do painel, não o do
+jogador — mesmo efeito colateral que o lazymc tem sem proxy protocol.
+
+---
+
+## 4. Segurança, já que a 25565 vai para a internet
+
+- **Server List Ping nunca liga nada.** Testado.
+- **Só o pacote de login acorda**, e **só se o nick estiver na whitelist**.
+  Testado.
+- **Whitelist vazia = ninguém acorda e ninguém entra.** É obrigatória na
+  criação do servidor.
+- **Carência de 2 min entre acordadas**, para quem ficar insistindo não
+  conseguir ligar/desligar a máquina em loop.
+- **Toda tentativa recusada vai para o histórico** com nick, IP e motivo.
+- `online-mode=true` e `enforce-whitelist=true` no servidor; a whitelist do
+  painel vira o `whitelist.json` dele, e mexer na lista com o servidor no ar
+  aplica na hora por RCON.
+- **O RCON nunca escuta para fora**: o container do jogo não publica porta
+  nenhuma, o RCON só existe dentro da rede `painel-jogos`. A senha é gerada
+  pelo painel e guardada no banco.
+- **O painel não vai para a internet**: só LAN e Tailscale.
+- Enquanto o painel não tem senha, ele só aceita definir senha de loopback,
+  LAN ou Tailscale — senão a primeira máquina da rede a achar a porta viraria
+  dona do Docker do dragon.
+
+**Limite que não dá para resolver no proxy, e o Edu precisa saber:** no
+estágio de login o nick ainda não foi verificado com a Mojang (a autenticação
+vem depois). Então quem souber um nick da whitelist consegue **acordar** o
+servidor — mas **não consegue entrar**, porque o servidor autentica de verdade
+e tem whitelist. O estrago possível é o servidor subir à toa, e aí o
+auto-desligar o derruba em poucos minutos. Fechar isso de vez só tirando a
+porta da internet e usando Tailscale.
+
+---
+
+## 5. O que ficou de fora
+
+1. **Entrar com um cliente de Minecraft de verdade.** Não existe o jogo no
+   dragon. Testei o gateway com um cliente mínimo que escrevi
+   (`ferramentas/mcping.py`), e testei o caminho das sessões com log real do
+   servidor num teste automatizado — mas ninguém de carne e osso entrou ainda.
+   **Peço ao Edu 2 minutos**: entrar de `192.168.24.150:25565` (ou do IP
+   Tailscale) com o nick dele, jogar um pouco e sair. Isso fecha a última
+   peça: `joined/left the game` virando sessão com horário exato. O nick "Edu"
+   já está na whitelist.
+2. **Rodar o `.exe` no Windows.** Ele é gerado e é PE32+ x86-64 (14 MB), mas
+   só o amigo pode testar de verdade. A primeira execução no Windows ainda
+   abre no navegador manualmente (não abre sozinho).
+3. **Core Keeper e Don't Starve.** Fora do escopo da fase 1, como combinado.
+   O `corekeeper.service` continua ativo e intocado.
+4. **Migrar os mundos existentes.** Não encostei em nada: `~/hd/jogos/minecraft`
+   (37G), `mine` (8G), `dont-starve` (3,9G) e `~/hd/mine/pufferpanel` (7,8G)
+   estão do mesmo tamanho e com a mesma data. Criei um mundo novo de teste em
+   `~/hd/jogos/painel/servidores/mc-teste` (119M).
+5. **Backup automático, Discord, servidor MCP, mods pela tela.** Fase 2 — o
+   plano está no README, e o desenho de hoje já contempla (variáveis de
+   ambiente por servidor no banco, recriar container como operação de
+   primeira classe com teste, tokens de API com escopo, lógica nos pacotes
+   internos com handlers HTTP finos).
+
+---
+
+## 6. Decisões que são do Edu
+
+1. **Trocar a senha do painel.** Ele definiu `@dmin123` na tela. Para uma
+   coisa que controla o Docker do dragon e fica acessível pelo Tailscale, é
+   fraca. Configurações → senha do painel troca em 10 segundos.
+2. **Quanta RAM dar ao Minecraft.** Deixei 2G de heap no servidor de teste. O
+   dragon tem 15,5G com ~9,5G livres, e o Core Keeper também come. Sugestão:
+   4G se for jogar com uns 5 amigos em mundo grande; 2G está de bom tamanho
+   para começar. Muda em Configurações do servidor (precisa recriar o
+   container, o mundo não se perde).
+3. **Versão e tipo do servidor.** Está em 1.21.4 VANILLA. Se a ideia é mod ou
+   plugin, o tipo tem que mudar antes de o mundo crescer (PAPER para plugin,
+   FABRIC/FORGE para mod).
+4. **Whitelist.** Hoje tem "Edu" e "Rafa", que coloquei como exemplo no teste.
+   Precisa virar a lista real antes de abrir a porta no roteador — e os nicks
+   têm que ser os da conta Mojang, porque o servidor roda em online-mode.
+5. **Os dados de demonstração.** Deixei o banco populado (4 servidores
+   fictícios, 8 jogadores, 5 semanas de sessões) para ele olhar a interface
+   cheia. Quando enjoar: `make seed-limpar` apaga só o que é fictício.
+6. **Fuso do dragon.** O sistema está em UTC (`timedatectl` → `Etc/UTC`). Os
+   containers eu coloquei em `America/Sao_Paulo`, então o log do Minecraft sai
+   no horário de Brasília e o log do host sai em UTC. Se incomodar, dá para
+   acertar o host — mas isso precisa de root.
+
+---
+
+## 7. Coisas que achei testando (e consertei)
+
+Registro porque foram achadas rodando, não lendo código:
+
+1. **O itzg matava a JVM no meio do save.** O `mc-server-runner` tem um
+   timeout próprio de 60s e, no primeiro desligamento, apareceu
+   `Took too long, so killing server process` com exit 255 — com o servidor
+   parado em "Saving chunks". Isso é receita de mundo corrompido. Corrigido
+   com `STOP_DURATION=240` e `PAUSE_WHEN_EMPTY_SECONDS=0` no template, e a
+   carência do `docker stop` subiu para 300s. Depois disso:
+   `All dimensions are saved` e exit 0.
+2. **As escutas das portas de jogo herdavam o contexto da requisição HTTP**
+   que criou o servidor. Como esse contexto morre junto com a resposta, o
+   wake-on-connect desistia em 0,1s em vez de segurar o login por 25s.
+3. **Faltava ler o Status Request** antes de responder o Server List Ping —
+   o ping funcionava, mas o pong nunca chegava.
+4. **Log de container sem TTY** vinha com o cabeçalho de multiplexação do
+   Docker, aparecendo como lixo binário na tela.
+5. **O template estava sendo copiado para o banco** na criação do servidor:
+   além de vazar marcador cru (`{memoria}`) para a tela, congelava uma cópia
+   que nunca mais receberia correção do template.
+6. **A tela mostrava "vazio há 0s" durante a carência**, parecendo cronômetro
+   travado; agora diz quanto falta para poder desligar.
+
+---
+
+## 8. Como operar
+
+```sh
+cd ~/projetos/painel-jogos          # ou o worktree da branch
+
+make up          # subir
+make rebuild     # atualizar (rebuild da imagem + trocar o container)
+make down        # parar o painel (NÃO derruba os servidores de jogo)
+make logs        # acompanhar o log
+make estado      # estado do painel e dos jogos
+make stats       # RAM de tudo
+make banco       # abrir o SQLite
+make teste       # testes
+make seed-limpar # tirar os dados de demonstração
+make capturas    # refazer os screenshots
+make exe         # gerar o .exe de Windows
+```
+
+Sobe sozinho depois de reboot (`restart: unless-stopped`; o `docker.service`
+já sobe no boot). **Não tem unit de systemd de propósito**: um `systemd --user`
+precisaria de `loginctl enable-linger` e seriam dois mecanismos brigando pelo
+mesmo container.
+
+Onde fica cada coisa:
+
+| o que | onde |
+|---|---|
+| banco (servidores, sessões, eventos, tokens, senha) | `/home/edu/hd/jogos/painel/painel.db` |
+| mundos | `/home/edu/hd/jogos/painel/servidores/<id>/` |
+| configuração | **não existe arquivo** — tudo no banco, pela tela |
+| porta e pasta de dados | linha de comando, no `compose.yml` |
+
+---
+
+## 9. Screenshots
+
+24 imagens em `docs/capturas/`, em claro, escuro e largura de celular:
+
+```
+01-entrada        primeira execução / login
+02-servidores     lista com os cartões e os botões
+03-servidor       detalhe: estado, jogadores, whitelist, configurações, logs, sessões
+04-jogadores      online agora, totais de 7 e 30 dias, histórico
+05-atividade      tudo que o controlador fez e por quê
+06-configuracoes  servidores, senha do painel, tokens, dados da máquina
+07-novo-servidor  escolha do template
+08-novo-preenchido  formulário gerado a partir do template
+```
+
+Refazer: `PAINEL_SENHA='...' make capturas` (chromium headless em container,
+não instala nada no dragon).
