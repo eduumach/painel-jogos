@@ -812,3 +812,143 @@ lab-de-mods:    parado (exit 0), fica cadastrado para o Edu olhar a aba
 trocando de VANILLA para **NEOFORGE 1.21.1**. O mundo sobreviveu às duas
 vezes — é a proteção de pasta de dados funcionando, e o `level.dat` confirma
 1.21.1, casando com o loader novo. Nenhuma sessão do histórico se perdeu.
+
+---
+
+## 13. Quatro bugs do fluxo de mods (23/11)
+
+Todos achados montando um modpack de verdade. Comecei **reproduzindo** a falha
+num servidor de teste meu (`lab-neoforge`, NeoForge 1.21.1, porta 25568) para
+capturar a mensagem exata antes de escrever qualquer linha.
+
+### 1. Falha de download matava o servidor em silêncio
+
+Reproduzido na primeira tentativa:
+
+```
+$ docker inspect painel-lab-neoforge --format '{{.State.ExitCode}}'   ->  1
+$ GET /api/servers/lab-neoforge
+  state=stopped  error=''        <- o bug: nada
+```
+
+O log do container, por extenso:
+
+```
+[mc-image-helper] ERROR : 'modrinth' command failed. Version is 1.78.3
+NoApplicableVersionsException(project=Project(slug=null, id=7tEfOcA7, ...),
+ versions=[Version(..., name=MezzConfig 0.7.1 for NeoForge 1.21.1, versionType=beta),
+           ... 18 versões, todas beta ...],
+ versionType=VersionTypePref(versionType=release, prefersBest=false))
+   at me.itzg.helpers.modrinth.ModrinthCommand.processProjects(ModrinthCommand.java:201)
+   ... 22 linhas de stack trace ...
+```
+
+Depois da correção, o mesmo servidor:
+
+```
+$ GET /api/servers/lab-neoforge
+state=stopped
+error=o mod "MezzConfig" só tem versão beta para NeoForge 1.21.1, e este servidor
+      está aceitando só release — por isso o download parou e nenhum mod foi instalado
+```
+
+Na tela isso é uma faixa vermelha no topo da aba Mods, com o toggle
+**"Aceitar versões beta de mod"** logo abaixo — a saída, que antes só existia
+editando variável de ambiente na mão. E o histórico ganhou a linha:
+
+```
+04:37:18  mods_failed  o mod "MezzConfig" só tem versão beta para NeoForge 1.21.1 — ligue "aceitar versões beta"
+```
+
+A detecção não é só do aplicar: qualquer container que saia sozinho com
+código diferente de zero vira evento `crashed`. A mensagem fica num campo
+próprio (`crash`), porque o `errMsg` é limpo a cada passo do laço de estado —
+era por isso que ela sumiria cinco segundos depois.
+
+### 2. Aplicar deixava o servidor parado
+
+A causa estava na dança de locks: o recriar devolvia o religamento para o
+`StartServer` soltando e repegando o mutex no meio. Perdida a corrida, o
+`StartServer` respondia "já tem uma operação em andamento" e ninguém via —
+container parado em `Created`.
+
+Agora o aplicar é uma operação só, do começo ao fim, segurando o lock. Prova,
+com o servidor no ar:
+
+```
+04:34:07  apply_mods
+04:36:46  {"restarted": true, "running": true,
+           "message": "2 mod(s) aplicados e o servidor voltou ao ar"}
+```
+
+Dois minutos e trinta e nove segundos — a chamada só voltou quando o RCON
+respondeu. E com o servidor dormindo:
+
+```
+{"left_stopped": true,
+ "message": "mods gravados. O servidor estava dormindo e continua dormindo:
+             os mods são baixados na primeira vez que ele ligar."}
+```
+
+### 3. Sobra de aplicação que falhou
+
+A pasta do `lab-neoforge` depois da falha tinha exatamente o que o Edu
+descreveu:
+
+```
+-rw-rw-r-- 2375741 jei-1.21.1-neoforge-19.64.0.455.jar     <- 2,3 MB, truncado
+```
+
+Aplicando de novo com beta ligado, sem limpar nada na mão:
+
+```
+-rw-rw-r-- 7103771 jei-1.21.1-neoforge-19.76.1.478.jar     <- 7,1 MB, inteiro
+-rw-rw-r--  347249 mezz_config-1.21.1-neoforge-0.7.1-standalone.jar
+JEI duplicado? 1 ocorrência
+```
+
+O que faz isso é `REMOVE_OLD_MODS=TRUE` + `REMOVE_OLD_MODS_INCLUDE=*.jar`,
+que é o mecanismo da própria imagem: limpa antes de instalar. Aplicar virou
+idempotente. O preço, consciente: `.jar` posto na mão em `mods/` some na
+próxima aplicação.
+
+### 4. O MCP não aplicava
+
+Entrou `apply_mods` (escopo admin), que faz o fluxo inteiro e devolve o
+resultado — inclusive o erro:
+
+```
+$ apply_mods {"server":"lab-neoforge","allow_beta":false}
+{
+  "mods": ["jei", "modernfix"],
+  "restarted": true, "running": false, "failed": true, "exit_code": 1,
+  "failure": {
+    "summary": "o mod \"MezzConfig\" só tem versão beta para NeoForge 1.21.1, ...",
+    "hint": "ligue \"aceitar versões beta\" nesta aba e aplique de novo"
+  }
+}
+```
+
+19 segundos, com a causa — em vez de oito minutos de silêncio. Montar modpack
+pelo chat agora vai do começo ao fim sem `curl`.
+
+### Testes novos
+
+| teste | o que prova |
+|---|---|
+| `TestExplainBetaOnlyDependency` | a tradução, contra o log real que eu capturei |
+| `TestExplainFallsBackToTheErrorLine` | erro desconhecido vira a linha de ERROR, sem stack trace |
+| `TestCrashIsReportedNotSwallowed` | container que morre vira erro na tela e evento, e a mensagem sobrevive ao refresh |
+| `TestModEnvCleansOldJars` | `REMOVE_OLD_MODS` ligado com mods, e tudo limpo quando a lista esvazia |
+| `TestSetAllowBetaTogglesTheEnv` | o toggle de beta vai e volta |
+
+### Estado no fim
+
+```
+painel: running healthy     LAN 200   Tailscale 200
+make test: 10 pacotes ok    make test-ui: TUDO OK
+
+SingularCafe61: container 6dc5d5f4c667, running, restarts=0
+                12 jars (Create 6.0.10, JEI 19.76.1.478), mundo 14M, 5 sessões
+                não foi tocado em nenhum momento
+```
