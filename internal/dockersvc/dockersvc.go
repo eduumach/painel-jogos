@@ -4,6 +4,7 @@ package dockersvc
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/client"
+	"github.com/docker/docker/pkg/stdcopy"
 )
 
 // Cliente é o cliente docker do painel.
@@ -46,11 +48,14 @@ func (c *Cliente) Versao(ctx context.Context) (string, error) {
 // Spec descreve o container de um servidor de jogo. Quem monta é o driver do
 // jogo; o painel só executa.
 type Spec struct {
-	Nome    string
-	Imagem  string
-	Env     map[string]string
-	Binds   []string // "host:container"
-	Rede    string
+	Nome   string
+	Imagem string
+	Env    map[string]string
+	Binds  []string // "host:container"
+	Rede   string
+	// Comando sobrescreve o entrypoint/cmd da imagem. Vazio = o da imagem,
+	// que é o caso de todos os jogos; usado pelos testes.
+	Comando []string
 	Rotulos map[string]string
 	TTY     bool
 }
@@ -143,6 +148,7 @@ func (c *Cliente) Garantir(ctx context.Context, s Spec) (bool, error) {
 	cfg := &container.Config{
 		Image:     s.Imagem,
 		Env:       env,
+		Cmd:       s.Comando,
 		Labels:    s.Rotulos,
 		Tty:       s.TTY,
 		OpenStdin: s.TTY,
@@ -210,8 +216,20 @@ func (c *Cliente) Remover(ctx context.Context, nome string) error {
 	return err
 }
 
+// temTTY diz se o container foi criado em modo TTY. Importa porque o stream
+// de log do Docker vem multiplexado (com um cabeçalho binário por pedaço)
+// quando NÃO é TTY — e sem desmultiplexar isso aparece como lixo na tela.
+func (c *Cliente) temTTY(ctx context.Context, nome string) bool {
+	j, err := c.cli.ContainerInspect(ctx, nome)
+	if err != nil || j.Config == nil {
+		return false
+	}
+	return j.Config.Tty
+}
+
 // Logs devolve as últimas `linhas` linhas do container.
 func (c *Cliente) Logs(ctx context.Context, nome string, linhas int) ([]string, error) {
+	tty := c.temTTY(ctx, nome)
 	r, err := c.cli.ContainerLogs(ctx, nome, container.LogsOptions{
 		ShowStdout: true, ShowStderr: true, Tail: fmt.Sprint(linhas),
 	})
@@ -219,7 +237,18 @@ func (c *Cliente) Logs(ctx context.Context, nome string, linhas int) ([]string, 
 		return nil, err
 	}
 	defer r.Close()
-	sc := bufio.NewScanner(r)
+
+	var bruto io.Reader = r
+	if !tty {
+		var saida, erros bytes.Buffer
+		if _, err := stdcopy.StdCopy(&saida, &erros, r); err != nil && err != io.EOF {
+			return nil, err
+		}
+		saida.Write(erros.Bytes())
+		bruto = &saida
+	}
+
+	sc := bufio.NewScanner(bruto)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	var out []string
 	for sc.Scan() {
@@ -228,13 +257,40 @@ func (c *Cliente) Logs(ctx context.Context, nome string, linhas int) ([]string, 
 	return out, sc.Err()
 }
 
-// SeguirLogs abre um stream de log ao vivo a partir de agora.
+// SeguirLogs abre um stream de log ao vivo a partir de agora, já
+// desmultiplexado quando o container não é TTY.
 func (c *Cliente) SeguirLogs(ctx context.Context, nome string, desde time.Time) (io.ReadCloser, error) {
-	return c.cli.ContainerLogs(ctx, nome, container.LogsOptions{
+	tty := c.temTTY(ctx, nome)
+	r, err := c.cli.ContainerLogs(ctx, nome, container.LogsOptions{
 		ShowStdout: true, ShowStderr: true, Follow: true, Tail: "0",
 		Since: desde.UTC().Format(time.RFC3339),
 	})
+	if err != nil {
+		return nil, err
+	}
+	if tty {
+		return r, nil
+	}
+	// Desmultiplexa num pipe, para quem chama continuar lendo linhas.
+	pr, pw := io.Pipe()
+	go func() {
+		_, err := stdcopy.StdCopy(pw, pw, r)
+		_ = r.Close()
+		_ = pw.CloseWithError(err)
+	}()
+	return leitorComFecho{Reader: pr, fechar: func() error {
+		_ = pr.Close()
+		return r.Close()
+	}}, nil
 }
+
+// leitorComFecho junta um leitor com a função de fechar o que está atrás.
+type leitorComFecho struct {
+	io.Reader
+	fechar func() error
+}
+
+func (l leitorComFecho) Close() error { return l.fechar() }
 
 type statsBruto struct {
 	MemoryStats struct {
@@ -273,4 +329,31 @@ func (c *Cliente) MemoriaMB(ctx context.Context, nome string) (float64, error) {
 func limpar(s string) string {
 	s = strings.TrimRight(s, "\r\n")
 	return s
+}
+
+// Recriar destrói e recria o container a partir da spec, mantendo os binds —
+// e portanto o mundo do jogo. É a operação que troca mod, loader ou versão
+// do jogo sem perder nada.
+//
+// Operação de primeira classe de propósito: trocar mod é mudar variável de
+// ambiente, e variável de ambiente só muda na criação do container.
+func (c *Cliente) Recriar(ctx context.Context, s Spec, graca int) error {
+	est, err := c.Inspecionar(ctx, s.Nome)
+	if err != nil {
+		return err
+	}
+	if est.Existe {
+		if est.Rodando {
+			if err := c.Parar(ctx, s.Nome, graca); err != nil {
+				return fmt.Errorf("parar antes de recriar: %w", err)
+			}
+		}
+		if err := c.Remover(ctx, s.Nome); err != nil {
+			return fmt.Errorf("remover container antigo: %w", err)
+		}
+	}
+	if _, err := c.Garantir(ctx, s); err != nil {
+		return fmt.Errorf("criar container novo: %w", err)
+	}
+	return nil
 }

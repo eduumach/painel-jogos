@@ -17,14 +17,6 @@ type Store struct {
 }
 
 const esquema = `
-CREATE TABLE IF NOT EXISTS servidores (
-  id            TEXT PRIMARY KEY,
-  nome          TEXT NOT NULL,
-  jogo          TEXT NOT NULL,
-  sempre_ligado INTEGER NOT NULL DEFAULT 0,
-  criado_em     INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS sessoes (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   servidor_id TEXT NOT NULL,
@@ -63,7 +55,7 @@ func Abrir(caminho string) (*Store, error) {
 	// modernc.org/sqlite não gosta de escrita concorrente: um conector só
 	// evita "database is locked" e é mais do que suficiente para este volume.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(esquema); err != nil {
+	if _, err := db.Exec(esquemaAjustes + esquemaTokens + esquemaServidores + esquema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("criar esquema: %w", err)
 	}
@@ -72,36 +64,6 @@ func Abrir(caminho string) (*Store, error) {
 
 // Fechar fecha o banco.
 func (s *Store) Fechar() error { return s.db.Close() }
-
-// ---------------------------------------------------------------- servidores
-
-// RegistrarServidor insere o servidor se ainda não existir. O valor de
-// sempre_ligado vindo da config só vale na primeira vez: depois disso quem
-// manda é o botão do painel.
-func (s *Store) RegistrarServidor(id, nome, jogo string, sempreLigadoPadrao bool) error {
-	_, err := s.db.Exec(
-		`INSERT INTO servidores (id, nome, jogo, sempre_ligado, criado_em)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET nome = excluded.nome, jogo = excluded.jogo`,
-		id, nome, jogo, booli(sempreLigadoPadrao), time.Now().Unix())
-	return err
-}
-
-// SempreLigado diz se o servidor está marcado como "sempre ligado".
-func (s *Store) SempreLigado(id string) (bool, error) {
-	var v int
-	err := s.db.QueryRow(`SELECT sempre_ligado FROM servidores WHERE id = ?`, id).Scan(&v)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	return v != 0, err
-}
-
-// DefinirSempreLigado liga/desliga a marca de "sempre ligado".
-func (s *Store) DefinirSempreLigado(id string, v bool) error {
-	_, err := s.db.Exec(`UPDATE servidores SET sempre_ligado = ? WHERE id = ?`, booli(v), id)
-	return err
-}
 
 // ------------------------------------------------------------------ eventos
 
@@ -373,4 +335,34 @@ func (s *Store) UltimaSaida(servidorID string) (time.Time, bool, error) {
 		return time.Time{}, false, err
 	}
 	return time.Unix(t.Int64, 0), true, nil
+}
+
+// EventoEm registra um evento com data escolhida. Serve para os dados de
+// demonstração parecerem ter sido gerados ao longo das semanas.
+func (s *Store) EventoEm(servidorID, tipo, detalhe string, em time.Time) error {
+	_, err := s.db.Exec(
+		`INSERT INTO eventos (servidor_id, tipo, detalhe, criado_em) VALUES (?, ?, ?, ?)`,
+		nulo(servidorID), tipo, detalhe, em.Unix())
+	return err
+}
+
+// ApagarDemo apaga tudo que tem o prefixo de demonstração: servidores,
+// sessões e eventos. Não encosta em dado de verdade, porque o filtro é o
+// prefixo do id do servidor.
+func (s *Store) ApagarDemo(prefixo string) (int64, error) {
+	like := prefixo + "%"
+	var total int64
+	for _, q := range []string{
+		`DELETE FROM sessoes   WHERE servidor_id LIKE ?`,
+		`DELETE FROM eventos   WHERE servidor_id LIKE ?`,
+		`DELETE FROM servidores WHERE id         LIKE ?`,
+	} {
+		res, err := s.db.Exec(q, like)
+		if err != nil {
+			return total, err
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	return total, nil
 }

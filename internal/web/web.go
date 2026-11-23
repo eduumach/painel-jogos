@@ -17,9 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"painel-jogos/internal/config"
 	"painel-jogos/internal/gerente"
+	"painel-jogos/internal/modelo"
 	"painel-jogos/internal/store"
+	"painel-jogos/internal/templates"
 )
 
 // dist é o build do frontend. Em dev, PAINEL_DIST aponta para uma pasta no
@@ -30,15 +31,14 @@ var dist embed.FS
 
 // Servidor é o servidor HTTP do painel.
 type Servidor struct {
-	cfg *config.Config
 	g   *gerente.Gerente
 	ses *sessoes
 	mux *http.ServeMux
 }
 
 // Novo monta o servidor HTTP.
-func Novo(cfg *config.Config, g *gerente.Gerente) (*Servidor, error) {
-	s := &Servidor{cfg: cfg, g: g, ses: novasSessoes(), mux: http.NewServeMux()}
+func Novo(g *gerente.Gerente) (*Servidor, error) {
+	s := &Servidor{g: g, ses: novasSessoes(), mux: http.NewServeMux()}
 	if err := s.rotas(); err != nil {
 		return nil, err
 	}
@@ -51,26 +51,40 @@ func (s *Servidor) Handler() http.Handler { return registrarAcessos(s.mux) }
 func (s *Servidor) rotas() error {
 	m := s.mux
 
-	// --- sessão
+	// --- primeira execução e sessão
+	m.HandleFunc("GET /api/eu", s.getEu)
+	m.HandleFunc("POST /api/configurar", s.postConfigurar)
 	m.HandleFunc("POST /api/login", s.postLogin)
 	m.HandleFunc("POST /api/sair", s.postSair)
-	m.HandleFunc("GET /api/eu", s.getEu)
+	m.HandleFunc("POST /api/senha", s.exigirLogin(s.postSenha))
+
+	// --- templates e criação
+	m.HandleFunc("GET /api/templates", s.exigir(store.EscopoLer, s.getTemplates))
+	m.HandleFunc("POST /api/servidores", s.exigirLogin(s.postCriarServidor))
 
 	// --- servidores
-	m.HandleFunc("GET /api/servidores", s.exigirLogin(s.getServidores))
-	m.HandleFunc("GET /api/servidores/{id}", s.exigirLogin(s.getServidor))
-	m.HandleFunc("POST /api/servidores/{id}/ligar", s.exigirLogin(s.postAcao("ligar")))
-	m.HandleFunc("POST /api/servidores/{id}/parar", s.exigirLogin(s.postAcao("parar")))
-	m.HandleFunc("POST /api/servidores/{id}/reiniciar", s.exigirLogin(s.postAcao("reiniciar")))
-	m.HandleFunc("POST /api/servidores/{id}/sempre-ligado", s.exigirLogin(s.postSempreLigado))
-	m.HandleFunc("GET /api/servidores/{id}/logs", s.exigirLogin(s.getLogs))
-	m.HandleFunc("GET /api/servidores/{id}/sessoes", s.exigirLogin(s.getSessoes))
+	m.HandleFunc("GET /api/servidores", s.exigir(store.EscopoLer, s.getServidores))
+	m.HandleFunc("GET /api/servidores/{id}", s.exigir(store.EscopoLer, s.getServidor))
+	m.HandleFunc("PATCH /api/servidores/{id}", s.exigirLogin(s.patchServidor))
+	m.HandleFunc("DELETE /api/servidores/{id}", s.exigirLogin(s.deleteServidor))
+	m.HandleFunc("POST /api/servidores/{id}/ligar", s.exigir(store.EscopoOperar, s.postAcao("ligar")))
+	m.HandleFunc("POST /api/servidores/{id}/parar", s.exigir(store.EscopoOperar, s.postAcao("parar")))
+	m.HandleFunc("POST /api/servidores/{id}/reiniciar", s.exigir(store.EscopoOperar, s.postAcao("reiniciar")))
+	m.HandleFunc("POST /api/servidores/{id}/recriar", s.exigir(store.EscopoOperar, s.postAcao("recriar")))
+	m.HandleFunc("GET /api/servidores/{id}/logs", s.exigir(store.EscopoLer, s.getLogs))
+	m.HandleFunc("GET /api/servidores/{id}/sessoes", s.exigir(store.EscopoLer, s.getSessoes))
+	m.HandleFunc("GET /api/servidores/{id}/rcon-senha", s.exigirLogin(s.getRconSenha))
+
+	// --- tokens de API (MCP, cliente do amigo, scripts)
+	m.HandleFunc("GET /api/tokens", s.exigirLogin(s.getTokens))
+	m.HandleFunc("POST /api/tokens", s.exigirLogin(s.postToken))
+	m.HandleFunc("DELETE /api/tokens/{id}", s.exigirLogin(s.deleteToken))
 
 	// --- jogadores, eventos, sistema
-	m.HandleFunc("GET /api/jogadores", s.exigirLogin(s.getJogadores))
-	m.HandleFunc("GET /api/eventos", s.exigirLogin(s.getEventos))
-	m.HandleFunc("GET /api/sistema", s.exigirLogin(s.getSistema))
-	m.HandleFunc("GET /api/stream", s.exigirLogin(s.getStream))
+	m.HandleFunc("GET /api/jogadores", s.exigir(store.EscopoLer, s.getJogadores))
+	m.HandleFunc("GET /api/eventos", s.exigir(store.EscopoLer, s.getEventos))
+	m.HandleFunc("GET /api/sistema", s.exigir(store.EscopoLer, s.getSistema))
+	m.HandleFunc("GET /api/stream", s.exigir(store.EscopoLer, s.getStream))
 
 	// --- frontend
 	estaticos, err := s.arquivosFrontend()
@@ -86,11 +100,7 @@ func (s *Servidor) arquivosFrontend() (fs.FS, error) {
 		slog.Info("servindo frontend do disco", "pasta", p)
 		return os.DirFS(p), nil
 	}
-	sub, err := fs.Sub(dist, "dist")
-	if err != nil {
-		return nil, err
-	}
-	return sub, nil
+	return fs.Sub(dist, "dist")
 }
 
 // spa serve os arquivos do build e cai no index.html para qualquer rota que
@@ -116,7 +126,7 @@ func spa(arqs fs.FS) http.Handler {
 		}
 		b, err := fs.ReadFile(arqs, "index.html")
 		if err != nil {
-			http.Error(w, "frontend não foi embutido neste binário (rode `make web`)", http.StatusNotFound)
+			http.Error(w, "frontend não foi embutido neste binário (rode `make build`)", http.StatusNotFound)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -125,35 +135,81 @@ func spa(arqs fs.FS) http.Handler {
 	})
 }
 
-// ------------------------------------------------------------------ sessão
+// --------------------------------------------- primeira execução e sessão
 
-type pedidoLogin struct {
-	Senha string `json:"senha"`
+type pedidoSenha struct {
+	Senha      string `json:"senha"`
+	SenhaAtual string `json:"senha_atual"`
 }
 
-func (s *Servidor) postLogin(w http.ResponseWriter, r *http.Request) {
-	var p pedidoLogin
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&p); err != nil {
+// getEu é a única rota pública além do login: diz à tela se o painel já tem
+// senha e se esta sessão está autenticada.
+func (s *Servidor) getEu(w http.ResponseWriter, r *http.Request) {
+	responderJSON(w, http.StatusOK, map[string]any{
+		"configurado":     s.configurado(),
+		"autenticado":     s.configurado() && s.autenticado(r),
+		"pode_configurar": enderecoConfiavel(r),
+		"versao":          Versao,
+	})
+}
+
+// postConfigurar é a primeira execução: define a senha do painel.
+func (s *Servidor) postConfigurar(w http.ResponseWriter, r *http.Request) {
+	if s.configurado() {
+		responderErro(w, http.StatusConflict, "o painel já tem senha definida")
+		return
+	}
+	if !enderecoConfiavel(r) {
+		slog.Warn("tentativa de configurar o painel de fora da rede local", "remoto", r.RemoteAddr)
+		responderErro(w, http.StatusForbidden,
+			"a senha do painel só pode ser definida da rede local ou do Tailscale")
+		return
+	}
+	var p pedidoSenha
+	if err := lerCorpo(w, r, &p); err != nil {
 		responderErro(w, http.StatusBadRequest, "corpo inválido")
 		return
 	}
-	if !conferirSenha(s.cfg.Painel.SenhaHash, p.Senha) {
+	if len([]rune(p.Senha)) < senhaMinima {
+		responderErro(w, http.StatusBadRequest,
+			fmt.Sprintf("a senha precisa de pelo menos %d caracteres", senhaMinima))
+		return
+	}
+	hash, err := GerarHash(p.Senha)
+	if err != nil {
+		responderErro(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.g.Store().DefinirAjuste(store.ChaveSenhaHash, hash); err != nil {
+		responderErro(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.g.Store().Evento("", "painel_configurado", "senha definida de "+r.RemoteAddr)
+	slog.Info("painel configurado: senha definida", "remoto", r.RemoteAddr)
+	s.darCookie(w)
+	responderJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Servidor) postLogin(w http.ResponseWriter, r *http.Request) {
+	hash := s.senhaHash()
+	if hash == "" {
+		responderErro(w, http.StatusServiceUnavailable, "o painel ainda não tem senha definida")
+		return
+	}
+	var p pedidoSenha
+	if err := lerCorpo(w, r, &p); err != nil {
+		responderErro(w, http.StatusBadRequest, "corpo inválido")
+		return
+	}
+	if !conferirSenha(hash, p.Senha) {
 		// Atrasa a resposta para brute force não ficar barato.
 		time.Sleep(time.Second)
 		slog.Warn("tentativa de login recusada", "remoto", r.RemoteAddr)
 		responderErro(w, http.StatusUnauthorized, "senha incorreta")
 		return
 	}
-	tok := s.ses.criar()
-	http.SetCookie(w, &http.Cookie{
-		Name:     nomeCookie,
-		Value:    tok,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(duracaoLogin.Seconds()),
-	})
 	slog.Info("login aceito", "remoto", r.RemoteAddr)
+	s.darCookie(w)
 	responderJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -165,8 +221,69 @@ func (s *Servidor) postSair(w http.ResponseWriter, r *http.Request) {
 	responderJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Servidor) getEu(w http.ResponseWriter, r *http.Request) {
-	responderJSON(w, http.StatusOK, map[string]any{"autenticado": s.autenticado(r)})
+// postSenha troca a senha do painel e derruba as outras sessões.
+func (s *Servidor) postSenha(w http.ResponseWriter, r *http.Request) {
+	var p pedidoSenha
+	if err := lerCorpo(w, r, &p); err != nil {
+		responderErro(w, http.StatusBadRequest, "corpo inválido")
+		return
+	}
+	if !conferirSenha(s.senhaHash(), p.SenhaAtual) {
+		time.Sleep(time.Second)
+		responderErro(w, http.StatusUnauthorized, "a senha atual está errada")
+		return
+	}
+	if len([]rune(p.Senha)) < senhaMinima {
+		responderErro(w, http.StatusBadRequest,
+			fmt.Sprintf("a senha nova precisa de pelo menos %d caracteres", senhaMinima))
+		return
+	}
+	hash, err := GerarHash(p.Senha)
+	if err != nil {
+		responderErro(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := s.g.Store().DefinirAjuste(store.ChaveSenhaHash, hash); err != nil {
+		responderErro(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	_ = s.g.Store().Evento("", "senha_trocada", "trocada de "+r.RemoteAddr)
+	s.ses.apagarTodas()
+	s.darCookie(w) // quem trocou continua logado
+	slog.Info("senha do painel trocada", "remoto", r.RemoteAddr)
+	responderJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// ---------------------------------------------------------------- templates
+
+func (s *Servidor) getTemplates(w http.ResponseWriter, r *http.Request) {
+	min, max := s.g.Opcoes().FaixaPortas()
+	responderJSON(w, http.StatusOK, map[string]any{
+		"templates":      templates.Todos(),
+		"porta_jogo_min": min,
+		"porta_jogo_max": max,
+	})
+}
+
+type pedidoCriar struct {
+	Template  string            `json:"template"`
+	ID        string            `json:"id"`
+	Respostas map[string]string `json:"respostas"`
+}
+
+func (s *Servidor) postCriarServidor(w http.ResponseWriter, r *http.Request) {
+	var p pedidoCriar
+	if err := lerCorpo(w, r, &p); err != nil {
+		responderErro(w, http.StatusBadRequest, "corpo inválido")
+		return
+	}
+	srv, err := s.g.Criar(r.Context(), p.Template, p.ID, p.Respostas)
+	if err != nil {
+		responderErro(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	v, _ := s.g.VisaoDe(srv.ID)
+	responderJSON(w, http.StatusCreated, v)
 }
 
 // -------------------------------------------------------------- servidores
@@ -182,6 +299,105 @@ func (s *Servidor) getServidor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	responderJSON(w, http.StatusOK, v)
+}
+
+// pedidoEditar: só os campos presentes mudam (ponteiros = "veio no JSON?").
+type pedidoEditar struct {
+	Nome               *string           `json:"nome"`
+	Memoria            *string           `json:"memoria"`
+	MinutosInatividade *int              `json:"minutos_inatividade"`
+	MinutosCarencia    *int              `json:"minutos_carencia"`
+	SempreLigado       *bool             `json:"sempre_ligado"`
+	PortaJogo          *int              `json:"porta_jogo"`
+	WakeOnConnect      *bool             `json:"wake_on_connect"`
+	MotdDormindo       *string           `json:"motd_dormindo"`
+	Whitelist          *[]string         `json:"whitelist"`
+	Env                map[string]string `json:"env"`
+}
+
+func (s *Servidor) patchServidor(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var p pedidoEditar
+	if err := lerCorpo(w, r, &p); err != nil {
+		responderErro(w, http.StatusBadRequest, "corpo inválido")
+		return
+	}
+	_, precisaRecriar, err := s.g.Editar(r.Context(), id, p.aplicar)
+	if err != nil {
+		responderErro(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	v, _ := s.g.VisaoDe(id)
+	responderJSON(w, http.StatusOK, map[string]any{
+		"servidor": v,
+		// A tela avisa com todas as letras em vez de fingir que aplicou.
+		"precisa_recriar": precisaRecriar,
+	})
+}
+
+func (p pedidoEditar) aplicar(s *modelo.Servidor) error {
+	if p.Nome != nil {
+		s.Nome = strings.TrimSpace(*p.Nome)
+	}
+	if p.Memoria != nil {
+		s.Memoria = strings.TrimSpace(*p.Memoria)
+	}
+	if p.MinutosInatividade != nil {
+		if *p.MinutosInatividade < 1 || *p.MinutosInatividade > 10080 {
+			return errors.New("minutos de inatividade: use algo entre 1 e 10080 (uma semana)")
+		}
+		s.MinutosInatividade = *p.MinutosInatividade
+	}
+	if p.MinutosCarencia != nil {
+		if *p.MinutosCarencia < 1 || *p.MinutosCarencia > 120 {
+			return errors.New("carência: use algo entre 1 e 120 minutos")
+		}
+		s.MinutosCarencia = *p.MinutosCarencia
+	}
+	if p.SempreLigado != nil {
+		s.SempreLigado = *p.SempreLigado
+	}
+	if p.PortaJogo != nil {
+		if *p.PortaJogo != 0 && (*p.PortaJogo < 1024 || *p.PortaJogo > 65535) {
+			return errors.New("porta de jogo fora da faixa válida")
+		}
+		s.PortaJogo = *p.PortaJogo
+	}
+	if p.WakeOnConnect != nil {
+		s.WakeOnConnect = *p.WakeOnConnect
+	}
+	if p.MotdDormindo != nil {
+		s.MotdDormindo = *p.MotdDormindo
+	}
+	if p.Whitelist != nil {
+		s.Whitelist = *p.Whitelist
+	}
+	for k, v := range p.Env {
+		if s.Env == nil {
+			s.Env = map[string]string{}
+		}
+		if v == "" {
+			delete(s.Env, k)
+			continue
+		}
+		s.Env[k] = v
+	}
+	return nil
+}
+
+func (s *Servidor) deleteServidor(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	pasta, err := s.g.Remover(r.Context(), id)
+	if err != nil {
+		responderErro(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	responderJSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		// A pasta de dados NUNCA é apagada pelo painel: mundo de jogo não se
+		// apaga por acidente. Quem quiser apagar, apaga na mão.
+		"pasta_dados_mantida": pasta,
+	})
 }
 
 func (s *Servidor) postAcao(acao string) http.HandlerFunc {
@@ -200,6 +416,8 @@ func (s *Servidor) postAcao(acao string) http.HandlerFunc {
 			err = s.g.Parar(r.Context(), id, motivo)
 		case "reiniciar":
 			err = s.g.Reiniciar(r.Context(), id, motivo)
+		case "recriar":
+			err = s.g.Recriar(r.Context(), id, motivo)
 		default:
 			err = errors.New("ação desconhecida")
 		}
@@ -212,29 +430,8 @@ func (s *Servidor) postAcao(acao string) http.HandlerFunc {
 	}
 }
 
-type pedidoSempreLigado struct {
-	Valor bool `json:"valor"`
-}
-
-func (s *Servidor) postSempreLigado(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var p pedidoSempreLigado
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&p); err != nil {
-		responderErro(w, http.StatusBadRequest, "corpo inválido")
-		return
-	}
-	if err := s.g.DefinirSempreLigado(r.Context(), id, p.Valor); err != nil {
-		responderErro(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	v, _ := s.g.VisaoDe(id)
-	responderJSON(w, http.StatusOK, v)
-}
-
 func (s *Servidor) getLogs(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	linhas := inteiro(r.URL.Query().Get("linhas"), 200)
-	l, err := s.g.Logs(r.Context(), id, linhas)
+	l, err := s.g.Logs(r.Context(), r.PathValue("id"), inteiro(r.URL.Query().Get("linhas"), 300))
 	if err != nil {
 		// Container que ainda não existe não é erro de verdade: a tela só
 		// mostra "sem logs ainda".
@@ -245,6 +442,17 @@ func (s *Servidor) getLogs(w http.ResponseWriter, r *http.Request) {
 		l = []string{}
 	}
 	responderJSON(w, http.StatusOK, map[string]any{"linhas": l})
+}
+
+// getRconSenha devolve a senha de RCON. Ela é gerada pelo painel e nunca
+// aparece na tela por padrão: só quando o usuário clica em "ver".
+func (s *Servidor) getRconSenha(w http.ResponseWriter, r *http.Request) {
+	senha, ok := s.g.RconSenha(r.PathValue("id"))
+	if !ok {
+		responderErro(w, http.StatusNotFound, "servidor não encontrado")
+		return
+	}
+	responderJSON(w, http.StatusOK, map[string]any{"rcon_senha": senha})
 }
 
 // ----------------------------------------------------------------- sessões
@@ -278,9 +486,8 @@ func paraJSON(ss []store.Sessao) []sessaoJSON {
 }
 
 func (s *Servidor) getSessoes(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	limite := inteiro(r.URL.Query().Get("limite"), 100)
-	h, err := s.g.Store().Historico(id, r.URL.Query().Get("jogador"), limite)
+	h, err := s.g.Store().Historico(r.PathValue("id"), r.URL.Query().Get("jogador"),
+		inteiro(r.URL.Query().Get("limite"), 100))
 	if err != nil {
 		responderErro(w, http.StatusInternalServerError, err.Error())
 		return
@@ -295,7 +502,7 @@ func (s *Servidor) getJogadores(w http.ResponseWriter, r *http.Request) {
 		responderErro(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	hist, err := st.Historico("", r.URL.Query().Get("jogador"), inteiro(r.URL.Query().Get("limite"), 100))
+	hist, err := st.Historico("", r.URL.Query().Get("jogador"), inteiro(r.URL.Query().Get("limite"), 120))
 	if err != nil {
 		responderErro(w, http.StatusInternalServerError, err.Error())
 		return
@@ -319,19 +526,19 @@ func (s *Servidor) getJogadores(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Servidor) getEventos(w http.ResponseWriter, r *http.Request) {
-	ev, err := s.g.Store().Eventos(r.URL.Query().Get("servidor"), inteiro(r.URL.Query().Get("limite"), 80))
+	ev, err := s.g.Store().Eventos(r.URL.Query().Get("servidor"), inteiro(r.URL.Query().Get("limite"), 120))
 	if err != nil {
 		responderErro(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	tipo := make([]map[string]any, 0, len(ev))
+	out := make([]map[string]any, 0, len(ev))
 	for _, e := range ev {
-		tipo = append(tipo, map[string]any{
+		out = append(out, map[string]any{
 			"id": e.ID, "servidor": e.ServidorID, "tipo": e.Tipo,
 			"detalhe": e.Detalhe, "criado_em": e.CriadoEm.Unix(),
 		})
 	}
-	responderJSON(w, http.StatusOK, map[string]any{"eventos": tipo})
+	responderJSON(w, http.StatusOK, map[string]any{"eventos": out})
 }
 
 // ---------------------------------------------------------------- sistema
@@ -342,8 +549,7 @@ func (s *Servidor) getSistema(w http.ResponseWriter, r *http.Request) {
 
 func (s *Servidor) sistema(ctx context.Context) map[string]any {
 	totMB, dispMB := memoriaHost()
-	noAr := 0
-	jogadores := 0
+	noAr, jogadores := 0, 0
 	for _, v := range s.g.Visao() {
 		if v.Estado == gerente.NoAr {
 			noAr++
@@ -351,6 +557,8 @@ func (s *Servidor) sistema(ctx context.Context) map[string]any {
 		jogadores += len(v.Jogadores)
 	}
 	versaoDocker, _ := s.g.Docker().Versao(ctx)
+	op := s.g.Opcoes()
+	min, max := op.FaixaPortas()
 	return map[string]any{
 		"host_ram_total_mb":      totMB,
 		"host_ram_livre_mb":      dispMB,
@@ -360,12 +568,19 @@ func (s *Servidor) sistema(ctx context.Context) map[string]any {
 		"controlador_rss_mb":     rssProprioMB(),
 		"controlador_goroutines": runtime.NumGoroutine(),
 		"docker_versao":          versaoDocker,
-		"porta_painel":           s.cfg.Painel.Porta,
+		"porta_painel":           op.Porta(),
+		"pasta_dados":            op.Dados(),
+		"rede_docker":            op.Rede(),
+		"porta_jogo_min":         min,
+		"porta_jogo_max":         max,
+		"sistema":                runtime.GOOS + "/" + runtime.GOARCH,
+		"versao":                 Versao,
 	}
 }
 
-// memoriaHost lê /proc/meminfo. Dentro do container isso mostra a RAM do
-// dragon, que é o que o Edu quer ver.
+// memoriaHost lê /proc/meminfo. Dentro do container isso mostra a RAM da
+// máquina, que é o que interessa. No Windows não existe, e aí vem zero — a
+// tela trata.
 func memoriaHost() (totalMB, dispMB float64) {
 	b, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
@@ -395,7 +610,10 @@ func memoriaHost() (totalMB, dispMB float64) {
 func rssProprioMB() float64 {
 	b, err := os.ReadFile("/proc/self/status")
 	if err != nil {
-		return 0
+		// Fora do Linux: usa o que o runtime do Go sabe.
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return float64(m.Sys) / (1024 * 1024)
 	}
 	for _, linha := range strings.Split(string(b), "\n") {
 		if strings.HasPrefix(linha, "VmRSS:") {
@@ -412,8 +630,8 @@ func rssProprioMB() float64 {
 
 // --------------------------------------------------------------------- SSE
 
-// getStream manda o estado inteiro por Server-Sent Events a cada mudança, para
-// a tela nunca mentir sobre o estado do servidor.
+// getStream manda o estado inteiro por Server-Sent Events a cada mudança,
+// para a tela nunca mentir sobre o estado do servidor.
 func (s *Servidor) getStream(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
@@ -430,12 +648,11 @@ func (s *Servidor) getStream(w http.ResponseWriter, r *http.Request) {
 	defer cancelar()
 
 	mandar := func() bool {
-		payload := map[string]any{
+		b, err := json.Marshal(map[string]any{
 			"servidores": s.g.Visao(),
 			"sistema":    s.sistema(r.Context()),
 			"em":         time.Now().Unix(),
-		}
-		b, err := json.Marshal(payload)
+		})
 		if err != nil {
 			return false
 		}
@@ -470,6 +687,13 @@ func (s *Servidor) getStream(w http.ResponseWriter, r *http.Request) {
 }
 
 // ------------------------------------------------------------------ ajuda
+
+// Versao é preenchida pelo main.
+var Versao = "dev"
+
+func lerCorpo(w http.ResponseWriter, r *http.Request, v any) error {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024)).Decode(v)
+}
 
 func responderJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

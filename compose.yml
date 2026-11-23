@@ -1,0 +1,60 @@
+name: painel-jogos
+
+services:
+  painel:
+    build:
+      context: .
+      args:
+        VERSAO: ${VERSAO:-fase1}
+    image: painel-jogos:local
+    container_name: painel-jogos
+    # Sobe sozinho depois de reboot (o docker.service já sobe no boot) e volta
+    # se o processo morrer. É por isso que não há unit de systemd.
+    restart: unless-stopped
+
+    # Não roda como root: usuário edu (1000) mais o grupo docker (999) desta
+    # máquina, que é o que dá acesso ao socket.
+    user: "1000:1000"
+    group_add:
+      - "999"
+
+    # Não existe arquivo de configuração: porta e pasta de dados vêm da linha
+    # de comando, e todo o resto se configura pela tela.
+    command: ["servir", "--porta", "8099", "--dados", "/home/edu/hd/jogos/painel"]
+
+    ports:
+      # painel web — LAN e Tailscale, nunca internet
+      - "8099:8099"
+      # Portas de jogo. É por aqui que o jogador entra: o container do jogo
+      # não publica porta nenhuma, quem atende é o gateway do painel. A faixa
+      # existe para dar para criar servidor pela tela sem editar este arquivo.
+      - "25565-25570:25565-25570"
+
+    volumes:
+      # fala com o Docker pelo socket
+      - /var/run/docker.sock:/var/run/docker.sock
+      # A pasta de dados é montada NO MESMO CAMINHO de dentro e de fora. Isso
+      # é essencial: quem resolve o caminho de um bind é o daemon do Docker,
+      # que vive no host, então o painel precisa ver os mundos pelo mesmo
+      # caminho que o daemon vê. Fica no HD grande, não no SSD.
+      - /home/edu/hd/jogos/painel:/home/edu/hd/jogos/painel
+
+    environment:
+      TZ: America/Sao_Paulo
+      PAINEL_LOG: ${PAINEL_LOG:-info}
+
+    networks:
+      - painel-jogos
+
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8099/api/eu >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  # Rede onde o controlador e os containers de jogo se falam. O gateway e o
+  # RCON chegam no servidor por IP dentro dela.
+  painel-jogos:
+    name: painel-jogos

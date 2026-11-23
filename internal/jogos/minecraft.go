@@ -9,75 +9,40 @@ import (
 	"strings"
 	"time"
 
-	"painel-jogos/internal/config"
-	"painel-jogos/internal/dockersvc"
+	"painel-jogos/internal/modelo"
 	"painel-jogos/internal/rcon"
 )
 
 func init() { registrar(Minecraft{}) }
 
-// Minecraft é o driver da imagem itzg/minecraft-server.
+// Minecraft é o motor do Minecraft Java (imagem itzg/minecraft-server):
+// RCON para ler jogadores, log para o horário exato, e wake-on-connect.
 type Minecraft struct{}
 
-// Jogo implementa Driver.
-func (Minecraft) Jogo() string { return "minecraft" }
+// Motor implementa Driver.
+func (Minecraft) Motor() string { return "minecraft" }
 
-// PortaInterna implementa Driver.
-func (Minecraft) PortaInterna() int { return 25565 }
-
-// Spec implementa Driver. O container não publica porta nenhuma: quem escuta
-// no host é o gateway do painel, que é o que permite o wake-on-connect.
-func (Minecraft) Spec(s config.Servidor, rede string) dockersvc.Spec {
-	env := map[string]string{
-		"EULA":          "TRUE",
-		"MEMORY":        s.Memoria,
-		"ENABLE_RCON":   "TRUE",
-		"RCON_PASSWORD": s.RconSenha,
-		"RCON_PORT":     strconv.Itoa(s.RconPorta),
-		"TZ":            "America/Sao_Paulo",
-		// Sem isso o itzg para o servidor no SIGTERM mas o docker stop pode
-		// cortar antes do save; o painel dá 90s de carência no stop.
-		"STOP_SERVER_ANNOUNCE_DELAY": "0",
-	}
-	// O que vier do config.toml manda.
-	for k, v := range s.Env {
-		env[k] = v
-	}
-	return dockersvc.Spec{
-		Nome:   s.Container(),
-		Imagem: s.Imagem,
-		Env:    env,
-		Binds:  []string{s.PastaDados + ":/data"},
-		Rede:   rede,
-		Rotulos: map[string]string{
-			"painel-jogos.servidor": s.ID,
-			"painel-jogos.jogo":     "minecraft",
-		},
-		// TTY deixa o log sem multiplexação e permite anexar no console.
-		TTY: true,
-	}
+func endereco(ip string, porta int) string {
+	return net.JoinHostPort(ip, strconv.Itoa(porta))
 }
 
-// Pronto implementa Driver: o servidor está pronto quando o RCON autentica e
-// responde ao `list`. É o sinal mais confiável de "dá para entrar" — bem
-// melhor que "o container está rodando", que fica verdadeiro 30s a vários
-// minutos antes de o mundo carregar.
-func (Minecraft) Pronto(ctx context.Context, ip string, s config.Servidor) error {
+// Pronto implementa Driver: pronto é o RCON autenticar e responder ao `list`.
+func (Minecraft) Pronto(ctx context.Context, ip string, s modelo.Servidor) error {
 	if ip == "" {
 		return fmt.Errorf("sem ip do container")
 	}
-	_, err := rcon.Comando(net.JoinHostPort(ip, strconv.Itoa(s.RconPorta)), s.RconSenha, "list", 4*time.Second)
+	_, err := rcon.Comando(endereco(ip, s.RconPorta), s.RconSenha, "list", 4*time.Second)
 	return err
 }
 
 var reList = regexp.MustCompile(`There are (\d+) of a max(?:imum)? of (\d+) players online:?\s*(.*)`)
 
 // Jogadores implementa Driver, via RCON `list`.
-func (Minecraft) Jogadores(ctx context.Context, ip string, s config.Servidor) ([]string, int, error) {
+func (Minecraft) Jogadores(ctx context.Context, ip string, s modelo.Servidor) ([]string, int, error) {
 	if ip == "" {
 		return nil, 0, fmt.Errorf("sem ip do container")
 	}
-	saida, err := rcon.Comando(net.JoinHostPort(ip, strconv.Itoa(s.RconPorta)), s.RconSenha, "list", 4*time.Second)
+	saida, err := rcon.Comando(endereco(ip, s.RconPorta), s.RconSenha, "list", 4*time.Second)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -86,8 +51,13 @@ func (Minecraft) Jogadores(ctx context.Context, ip string, s config.Servidor) ([
 		return nil, 0, fmt.Errorf("resposta de `list` não reconhecida: %q", strings.TrimSpace(saida))
 	}
 	max, _ := strconv.Atoi(m[2])
+	return nomesDaLista(m[3]), max, nil
+}
+
+// nomesDaLista separa a parte de nomes da resposta do `list`.
+func nomesDaLista(parte string) []string {
 	var lista []string
-	for _, p := range strings.Split(m[3], ",") {
+	for _, p := range strings.Split(parte, ",") {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
@@ -98,7 +68,55 @@ func (Minecraft) Jogadores(ctx context.Context, ip string, s config.Servidor) ([
 		}
 		lista = append(lista, p)
 	}
-	return lista, max, nil
+	return lista
+}
+
+// AplicarWhitelist implementa Driver: atualiza a whitelist do servidor que já
+// está no ar, para não precisar reiniciar depois de mexer na lista.
+func (Minecraft) AplicarWhitelist(ctx context.Context, ip string, s modelo.Servidor) error {
+	if ip == "" {
+		return fmt.Errorf("sem ip do container")
+	}
+	c, err := rcon.Conectar(endereco(ip, s.RconPorta), s.RconSenha, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Fechar()
+
+	atual, err := c.Executar("whitelist list")
+	if err != nil {
+		return err
+	}
+	tem := map[string]bool{}
+	// Resposta: "There are 2 whitelisted players: Fulano, Ciclano"
+	if i := strings.Index(atual, ":"); i >= 0 {
+		for _, n := range strings.Split(atual[i+1:], ",") {
+			if n = strings.TrimSpace(n); n != "" {
+				tem[strings.ToLower(n)] = true
+			}
+		}
+	}
+	quer := map[string]bool{}
+	for _, n := range s.Whitelist {
+		quer[strings.ToLower(n)] = true
+		if !tem[strings.ToLower(n)] {
+			if _, err := c.Executar("whitelist add " + n); err != nil {
+				return err
+			}
+		}
+	}
+	for n := range tem {
+		if !quer[n] {
+			if _, err := c.Executar("whitelist remove " + n); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := c.Executar("whitelist on"); err != nil {
+		return err
+	}
+	_, err = c.Executar("whitelist reload")
+	return err
 }
 
 // O ancoramento em "]: " é de propósito: evita casar com uma mensagem de chat
