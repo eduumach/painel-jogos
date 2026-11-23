@@ -1,7 +1,5 @@
 @import "tailwindcss";
 
-/* Tokens: um conjunto só, dois temas. As utilitárias do Tailwind apontam para
-   --color-*, que apontam para --c-*, que é o que muda no modo escuro. */
 @theme {
   --font-sans: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system,
     "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -22,8 +20,27 @@
   --color-alerta: var(--c-alerta);
   --color-contraste: var(--c-contraste);
   --color-contraste-tinta: var(--c-contraste-tinta);
+  --color-veu: var(--c-veu);
 
   --radius-card: 14px;
+  --shadow-card: var(--c-sombra);
+
+  --text-micro: 11px;
+  --text-micro--line-height: 1.45;
+  --text-meta: 12px;
+  --text-meta--line-height: 1.5;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.55;
+  --text-base: 14px;
+  --text-base--line-height: 1.6;
+  --text-lg: 15px;
+  --text-lg--line-height: 1.4;
+  --text-title: 22px;
+  --text-title--line-height: 1.2;
+  --text-title--letter-spacing: -0.02em;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-gaveta: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 :root {
@@ -33,28 +50,29 @@
   --c-borda: #e7e7e4;
   --c-borda-forte: #d6d6d2;
   --c-tinta: #0f0f0e;
-  --c-fraco: #6b6b67;
-  --c-tenue: #9b9b96;
+  --c-fraco: #5c5c58;
+  --c-tenue: #70706b;
   --c-realce: #f0f0ee;
-  --c-noar: #15a05c;
-  --c-espera: #c77a07;
-  --c-dormindo: #a3a39e;
+  --c-noar: #0f7f49;
+  --c-espera: #96590a;
+  --c-dormindo: #8d8d88;
   --c-alerta: #c0392b;
-  /* botão primário: preto com texto branco */
   --c-contraste: #111110;
   --c-contraste-tinta: #ffffff;
+  --c-veu: rgb(15 15 14 / 0.28);
+  --c-sombra: 0 1px 2px rgb(15 15 14 / 0.06), 0 6px 20px -6px rgb(15 15 14 / 0.1);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-tema="claro"]) {
     --c-fundo: #0a0a0a;
     --c-superficie: #121212;
     --c-elevada: #181818;
-    --c-borda: #262625;
-    --c-borda-forte: #3a3a38;
+    --c-borda: #323230;
+    --c-borda-forte: #464643;
     --c-tinta: #f2f2f0;
     --c-fraco: #9e9e99;
-    --c-tenue: #6e6e6a;
+    --c-tenue: #8a8a85;
     --c-realce: #1e1e1d;
     --c-noar: #3ecf8e;
     --c-espera: #e0a23a;
@@ -62,11 +80,35 @@
     --c-alerta: #f87171;
     --c-contraste: #f2f2f0;
     --c-contraste-tinta: #0a0a0a;
+    --c-veu: rgb(0 0 0 / 0.6);
+      --c-sombra: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px -8px rgb(0 0 0 / 0.6);
   }
+}
+
+:root[data-tema="escuro"] {
+  --c-fundo: #0a0a0a;
+  --c-superficie: #121212;
+  --c-elevada: #181818;
+  --c-borda: #323230;
+  --c-borda-forte: #464643;
+  --c-tinta: #f2f2f0;
+  --c-fraco: #9e9e99;
+  --c-tenue: #8a8a85;
+  --c-realce: #1e1e1d;
+  --c-noar: #3ecf8e;
+  --c-espera: #e0a23a;
+  --c-dormindo: #6e6e6a;
+  --c-alerta: #f87171;
+  --c-contraste: #f2f2f0;
+  --c-contraste-tinta: #0a0a0a;
+  --c-veu: rgb(0 0 0 / 0.6);
+  --c-sombra: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px -8px rgb(0 0 0 / 0.6);
 }
 
 html {
   -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
 }
 
 body {
@@ -75,16 +117,51 @@ body {
   color: var(--c-tinta);
   font-family: var(--font-sans);
   font-size: 14px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+button,
+a,
+[role="button"],
+summary {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"],
+label > input[type="checkbox"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Abaixo de 16px o Safari do iPhone dá zoom no campo e não volta. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 *:focus-visible {
   outline: 2px solid var(--c-tinta);
   outline-offset: 2px;
+  border-radius: 6px;
 }
 
-/* Barra de rolagem discreta, no tom do tema. */
+::selection {
+  background: var(--c-tinta);
+  color: var(--c-fundo);
+}
+
+input,
+textarea {
+  caret-color: var(--c-tinta);
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -100,8 +177,85 @@ body {
 
 @keyframes pulsar {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  50% { opacity: 0.4; }
 }
 .pulsando {
-  animation: pulsar 1.4s ease-in-out infinite;
+  animation: pulsar 1.6s ease-in-out infinite;
+}
+
+/* Dormindo respira devagar; acordando pisca; no ar fica parado e vivo.
+   O estado é a tela: dá para ler o card sem ler o texto. */
+@keyframes respirando {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.respirando {
+  animation: respirando 3.6s ease-in-out infinite;
+}
+
+@keyframes acordou {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c-noar) 55%, transparent); }
+  100% { box-shadow: 0 0 0 9px color-mix(in srgb, var(--c-noar) 0%, transparent); }
+}
+.acordou {
+  animation: acordou 900ms var(--ease-out) 1;
+}
+
+@keyframes respirar {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.esqueleto {
+  background: var(--c-realce);
+  animation: respirar 1.6s ease-in-out infinite;
+}
+
+/* Só na inserção: a lista é redesenhada a cada estado novo do SSE, e uma
+   animação de entrada comum repetiria a cada 5 segundos. */
+.entrando {
+  transition:
+    opacity 260ms var(--ease-out),
+    transform 260ms var(--ease-out);
+}
+
+@starting-style {
+  .entrando {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes correndo {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(400%); }
+}
+.correndo {
+  animation: correndo 1.25s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulsando,
+  .esqueleto {
+    animation-duration: 3.2s;
+  }
+  .respirando {
+    animation-duration: 7s;
+  }
+  .acordou {
+    animation: none;
+  }
+  .correndo {
+    animation: respirar 2.4s ease-in-out infinite;
+  }
+  .entrando {
+    transition: opacity 200ms var(--ease-out);
+  }
+  @starting-style {
+    .entrando {
+      transform: none;
+    }
+  }
+  *:active {
+    transform: none !important;
+  }
 }

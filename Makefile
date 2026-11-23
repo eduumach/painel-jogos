@@ -15,7 +15,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo fase
 IMG_GO   := golang:alpine
 IMG_NODE := node:22-alpine
 
-# Pasta de dados em uso no dragon (banco + mundos). Fica no HD grande.
+# Pasta de dados desta instalação (banco + mundos).
 DATA ?= /home/edu/hd/jogos/painel
 
 # Go em container, com cache de módulos e de build em volumes.
@@ -52,7 +52,7 @@ up: ## sobe o painel
 	docker compose up -d --build
 	@echo
 	@echo "painel: http://localhost:8099"
-	@echo "na LAN e no Tailscale: http://100.64.242.108:8099"
+	@echo "na rede: http://<ip-desta-máquina>:8099"
 	@echo "primeira vez? a tela pede para definir a senha."
 
 .PHONY: rebuild

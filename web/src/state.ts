@@ -11,6 +11,15 @@ export function useAppState(enabled: boolean) {
 
   useEffect(() => {
     if (!enabled) return;
+    if (import.meta.env.DEV && window.location.search.includes("data=")) {
+      void import("./dev/worst").then(({ devAppState, devSet }) => {
+        const set = devSet();
+        if (!set) return;
+        setState(devAppState(set));
+        setConnection("live");
+      });
+      return;
+    }
 
     const es = new EventSource("/api/stream");
     esRef.current = es;

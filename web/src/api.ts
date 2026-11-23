@@ -2,6 +2,12 @@
 export type ServerState = "stopped" | "starting" | "running" | "stopping";
 export type Action = "start" | "stop" | "restart" | "recreate";
 
+export interface PhaseStep {
+  phase: string;
+  at: number;
+  percent?: number;
+}
+
 export interface Server {
   id: string;
   name: string;
@@ -9,6 +15,8 @@ export interface Server {
   game: string;
   state: ServerState;
   action: string;
+  phase?: string;
+  phases?: PhaseStep[];
   error?: string;
   demo: boolean;
   container_exists: boolean;
@@ -34,8 +42,9 @@ export interface Server {
 }
 
 export interface SystemInfo {
-  host_ram_total_mb: number;
-  host_ram_free_mb: number;
+  containers_ram_total_mb: number;
+  containers_ram_used_mb: number;
+  containers_cpus: number;
   servers_total: number;
   servers_running: number;
   players_online: number;
@@ -63,9 +72,9 @@ export interface Session {
 }
 
 export interface Total {
-  Player: string;
-  Sessions: number;
-  Seconds: number;
+  player: string;
+  sessions: number;
+  seconds: number;
 }
 
 export interface Event {
@@ -173,6 +182,11 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (import.meta.env.DEV) {
+    const { devData } = await import("./dev/worst");
+    const fake = devData(path);
+    if (fake !== undefined) return fake as T;
+  }
   const r = await fetch(path, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
@@ -185,9 +199,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     bodyOf = { error: text.slice(0, 200) };
   }
   if (!r.ok) {
-    const corpo = (bodyOf ?? {}) as Record<string, unknown>;
-    const error = (corpo.error as string) ?? `HTTP ${r.status}`;
-    throw new ApiError(r.status, error, corpo);
+    const body = (bodyOf ?? {}) as Record<string, unknown>;
+    const error = (body.error as string) ?? `HTTP ${r.status}`;
+    throw new ApiError(r.status, error, body);
   }
   return bodyOf as T;
 }
@@ -231,14 +245,14 @@ export const api = {
 
   server: (id: string) => request<Server>(`/api/servers/${id}`),
 
-  updateServer: (id: string, mudanca: Partial<Server> & { env?: Record<string, string> }) =>
+  updateServer: (id: string, change: Partial<Server> & { env?: Record<string, string> }) =>
     request<{ server: Server; needs_recreate: boolean }>(`/api/servers/${id}`, {
       method: "PATCH",
-      ...bodyOf(mudanca),
+      ...bodyOf(change),
     }),
 
   deleteServer: (id: string) =>
-    request<{ ok: boolean; pasta_dados_mantida: string }>(`/api/servers/${id}`, {
+    request<{ ok: boolean; data_dir_kept: string }>(`/api/servers/${id}`, {
       method: "DELETE",
     }),
 

@@ -65,7 +65,7 @@ func (s *Server) postToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.g.Store().LogEvent("", "token_criado", t.Name+" (escopo "+t.Scope+")")
+	_ = s.g.Store().LogEvent("", "token_created", t.Name+" (escopo "+t.Scope+")")
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"token":   tokenToJSON(t),
 		"value":   claro,
@@ -83,6 +83,6 @@ func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.g.Store().LogEvent("", "token_revogado", "token "+strconv.FormatInt(id, 10))
+	_ = s.g.Store().LogEvent("", "token_revoked", "token "+strconv.FormatInt(id, 10))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "at": time.Now().Unix()})
 }

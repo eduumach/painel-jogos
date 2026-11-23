@@ -74,7 +74,7 @@ async function createServer(page, name) {
   await wait(900);
 
   await setField(page, "nome do servidor", name);
-  await setField(page, "porta no dragon", PORT);
+  await setField(page, "porta do jogo", PORT);
   await setField(page, "quem pode jogar", "Edu");
   await wait(600);
 

@@ -19,6 +19,7 @@ um motor por protocolo); Core Keeper e Don't Starve entram na fase 2.
 - [Como funciona](#como-funciona)
 - [Subir o painel](#subir-o-painel)
 - [Operação do dia a dia](#operação-do-dia-a-dia)
+- [A interface](#a-interface)
 - [Criar um servidor](#criar-um-servidor)
 - [Wake-on-connect: por que foi feito à mão](#wake-on-connect-por-que-foi-feito-à-mão)
 - [Segurança](#segurança)
@@ -126,6 +127,32 @@ deixar sessão aberta para sempre.
 > imagem nova. Por isso "atualizar" é `make rebuild`, que usa
 > `--force-recreate`.
 
+## A interface
+
+A tela é sobre **o jogo**, não sobre a máquina: o servidor está acordado? quem
+está jogando? dá para entrar agora? Um painel de container mostra gráfico de
+CPU e console; aqui o card responde essas três perguntas antes de qualquer
+outra coisa.
+
+| o que | como é |
+|---|---|
+| estado | dormindo respira devagar, acordando pulsa, no ar fica firme — dá para ler sem ler o texto |
+| ligar | mostra as **fases de verdade** lidas do log: preparando → baixando mods → carregando o mundo (com %) → pronto para entrar, com o tempo de cada uma |
+| ação principal | uma só por estado: dormindo → **Ligar**; no ar → **Desligar**, e com gente dentro ele pede confirmação dizendo quantos são |
+| quem está jogando | a carinha do skin (buscada pelo painel, guardada em disco) mais o nick |
+| histórico | uma **linha do tempo** em português: "21:08 ligou · 21:09 Edu entrou · 22:14 desligou". O log cru fica recolhido no fim |
+| busca | `Ctrl+K` (ou `/`) abre a busca de servidor; Enter abre |
+| celular | barra de abas flutuante no alcance do polegar, e a ação principal numa barra própria acima dela |
+| aparência | **Ajustes → aparência**: tema automático/claro/escuro e dois jeitos de ícone (traço ou pixel) |
+
+Jargão fica atrás do nome em português: "senha de administração do servidor
+(RCON)", "quem pode jogar (whitelist)", "mensagem na lista do Minecraft
+(MOTD)". No código, na API e no MCP os termos técnicos continuam como são.
+
+O diagnóstico que originou esse trabalho, com as medições de contraste e a
+lista do que foi corrigido, está em
+[docs/AUDITORIA-UI.md](docs/AUDITORIA-UI.md).
+
 ## Criar um servidor
 
 Pela tela: **Novo servidor** → escolher o jogo → preencher → criar. Os campos
@@ -223,14 +250,16 @@ de vez tem que tirar a porta da internet e usar só Tailscale.
 | banco (servidores, sessões, eventos, tokens, senha) | `<dados>/painel.db` |
 | mundos | `<dados>/servidores/<id>/` |
 | painel web | `:8099` |
-| portas de jogo | `25565`–`25570` |
+| portas de jogo | a faixa publicada no host (`--game-port-min`/`--game-port-max`, padrão `25565`–`25570`) |
 | rede docker | `painel-jogos` |
 | container do painel | `painel-jogos` |
 | container de um jogo | `painel-<id>` |
 
-No dragon, `<dados>` é **`/home/edu/hd/jogos/painel`** — no HD grande, nunca no
-SSD do sistema. Fora do container o padrão é `~/.local/share/painel-jogos`
-(Linux) ou `%LOCALAPPDATA%\painel-jogos` (Windows).
+`<dados>` é o que você passar em `--data`. Sem flag, o padrão é
+`~/.local/share/painel-jogos` (Linux) ou `%LOCALAPPDATA%\painel-jogos`
+(Windows). Numa máquina com HD separado, aponte para o HD grande: é lá que os
+mundos crescem. A instalação de exemplo deste repositório (`compose.yml`) usa
+`/home/edu/hd/jogos/painel`.
 
 > **A pasta de dados é montada no mesmo caminho dentro e fora do container**, e
 > isso não é capricho: quem resolve o caminho de um *bind* é o daemon do
@@ -317,6 +346,12 @@ responder, o painel diz isso em português em vez de cuspir stack trace. O
 endereço do Docker sai de `DOCKER_HOST` quando existe, então o
 `npipe:////./pipe/docker_engine` do Windows funciona sem mudar código.
 
+A RAM que a tela mostra vem do **daemon do Docker** (`docker info`), não de
+`/proc/meminfo`: no Windows isso devolve a memória da VM do WSL, que é o teto
+real de um servidor de jogo ali. A dica do campo de RAM diz isso, e quem
+quiser mais mexe no `.wslconfig`. Se o Docker não responder, a tela esconde o
+indicador em vez de mostrar zero.
+
 Testar de verdade no Windows ainda está pendente — aqui só se confirmou que o
 arquivo sai e que é PE32+.
 
@@ -384,7 +419,7 @@ autenticado por token. Para registrar num Claude Code:
 
 ```sh
 claude mcp add --transport http painel-jogos \
-  http://100.64.242.108:8099/mcp \
+  http://IP-DA-MAQUINA:8099/mcp \
   --header "Authorization: Bearer pj_SEU_TOKEN_AQUI"
 ```
 
@@ -483,8 +518,7 @@ sem duplicar nada.
 
 > **Não rode isto no painel que está no ar.** É ferramenta de desenvolvimento,
 > para quando a gente for mexer em tela de novo e precisar ver a interface
-> cheia sem esperar semanas de uso. O painel do dragon tem que mostrar só o
-> que é real.
+> cheia sem esperar semanas de uso. O painel de verdade mostra só o que é real.
 
 Para olhar a interface preenchida:
 

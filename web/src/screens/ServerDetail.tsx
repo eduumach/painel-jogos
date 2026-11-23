@@ -1,58 +1,80 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Eye, Play, RefreshCw, RotateCcw, Square, Trash2 } from "lucide-react";
-import { api, type Server, type Session } from "../api";
+import { ArrowLeft, Eye, RefreshCw, Trash2 } from "../icons";
+import { api, type Event, type Server } from "../api";
 import {
   Notice,
   Button,
   TemplateField,
   Card,
   TextField,
-  AppState as Bolinha,
+  AppState,
   Label,
   Toggle,
   Badge,
   PageTitle,
   Empty,
+  ErrorText,
+  CardsSkeleton,
+  ListSkeleton,
 } from "../components/base";
-import { SessionList } from "../components/SessionList";
+import { ServerActions } from "../components/ServerActions";
+import { Timeline } from "../components/Timeline";
+import { Phases } from "../components/Phases";
+import { Avatar } from "../components/Avatar";
 import { ModsPanel } from "../components/ModsPanel";
 import { duration } from "../format";
-import type { AppState } from "../api";
+import type { AppState as PanelState } from "../api";
+
+const tabs = [
+  ["overview", "Visão geral"],
+  ["mods", "Mods"],
+] as const;
+
+type Tab = (typeof tabs)[number][0];
 
 export function ServerDetail({
   state,
   reload,
 }: {
-  state: AppState | null;
+  state: PanelState | null;
   reload: () => void;
 }) {
   const { id = "" } = useParams();
-  const [tab, setTab] = useState<"overview" | "mods">("overview");
+  const [tab, setTab] = useState<Tab>("overview");
   const s = state?.servers.find((x) => x.id === id);
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const [events, setEvents] = useState<Event[] | null>(null);
 
-  const loadSessions = useCallback(() => {
+  const loadEvents = useCallback(() => {
     api
-      .serverSessions(id, 60)
-      .then((r) => setSessions(r.sessions ?? []))
-      .catch(() => setSessions([]));
+      .events(id, 80)
+      .then((r) => setEvents(r.events ?? []))
+      .catch(() => setEvents([]));
   }, [id]);
 
   useEffect(() => {
-    loadSessions();
-    const t = setInterval(loadSessions, 10000);
+    loadEvents();
+    const t = setInterval(loadEvents, 10000);
     return () => clearInterval(t);
-  }, [loadSessions]);
+  }, [loadEvents]);
 
-  if (!state) return <Empty>carregando…</Empty>;
-  if (!s) return <Empty>Server “{id}” não está cadastrado.</Empty>;
+  if (!state) return <CardsSkeleton rows={2} />;
+  if (!s) {
+    return (
+      <Empty hint="Ele pode ter sido removido do painel. A pasta com o mundo, se existia, continua no disco.">
+        Nenhum servidor com o identificador “{id}”.
+      </Empty>
+    );
+  }
+
+  const running = s.state === "running";
+  const starting = s.state === "starting";
 
   return (
     <>
       <Link
         to="/"
-        className="mb-5 inline-flex items-center gap-1.5 text-[12.5px] text-fraco hover:text-tinta"
+        className="mb-5 inline-flex h-8 items-center gap-1.5 text-meta text-fraco hover:text-tinta"
       >
         <ArrowLeft size={14} strokeWidth={1.75} />
         servidores
@@ -60,27 +82,38 @@ export function ServerDetail({
 
       <PageTitle
         title={s.name}
-        subtitle={`${s.game} · ${s.image}`}
+        subtitle={`${s.game}${s.game_port ? ` · porta ${s.game_port}` : ""}`}
         actions={
           <div className="flex items-center gap-2.5">
             {s.demo && <Badge>demonstração</Badge>}
-            <Bolinha state={s.state} action={s.action} size="large" />
+            <AppState state={s.state} action={s.action} size="large" announce />
           </div>
         }
       />
 
-      <nav className="mb-5 flex gap-1 border-b border-borda">
-        {(
-          [
-            ["overview", "Visão geral"],
-            ["mods", "Mods"],
-          ] as const
-        ).map(([key, label]) => (
+      <nav
+        role="tablist"
+        aria-label="seções do servidor"
+        className="mb-5 flex gap-1 border-b border-borda"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+          const i = tabs.findIndex(([k]) => k === tab);
+          const next =
+            (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+          setTab(tabs[next][0]);
+        }}
+      >
+        {tabs.map(([key, label]) => (
           <button
             key={key}
+            role="tab"
+            id={`aba-${key}`}
+            aria-selected={tab === key}
+            aria-controls={`painel-${key}`}
+            tabIndex={tab === key ? 0 : -1}
             onClick={() => setTab(key)}
             className={[
-              "-mb-px border-b-2 px-3 pb-2 text-[13px] transition-colors",
+              "-mb-px border-b-2 px-3 pb-2.5 text-sm transition-colors",
               tab === key
                 ? "border-tinta font-medium text-tinta"
                 : "border-transparent text-fraco hover:text-tinta",
@@ -91,171 +124,173 @@ export function ServerDetail({
         ))}
       </nav>
 
-      {tab === "mods" && <ModsPanel s={s} onChanged={reload} />}
+      {tab === "mods" && (
+        <div role="tabpanel" id="painel-mods" aria-labelledby="aba-mods">
+          <ModsPanel s={s} onChanged={reload} />
+        </div>
+      )}
 
-      <div className={tab === "overview" ? "grid gap-4" : "hidden"}>
+      <div
+        role="tabpanel"
+        id="painel-overview"
+        aria-labelledby="aba-overview"
+        className={
+          tab === "overview"
+            ? "grid grid-cols-[minmax(0,1fr)] gap-4 pb-14 md:pb-0"
+            : "hidden"
+        }
+      >
         {s.demo && (
           <Notice>
             Servidor de demonstração: existe só para mostrar a interface
-            preenchida. O controlador não liga container por causa dele.
+            preenchida. O painel não liga nada por causa dele.
           </Notice>
         )}
         {!s.port_published && (
           <Notice tone="warning">
-            A porta {s.game_port} não está publicada no host (faixa{" "}
-            {state.system.game_port_min}–{state.system.game_port_max}).
-            Ninguém de fora desta máquina consegue entrar até ela ser publicada
-            no compose.yml.
+            A porta {s.game_port} está fora da faixa publicada nesta máquina (
+            {state.system.game_port_min}–{state.system.game_port_max}). Ninguém
+            de fora desta máquina consegue entrar enquanto ela não for
+            publicada.
           </Notice>
         )}
 
         <Card className="p-5">
-          <dl className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4">
-            <TemplateField label="no ar há">
-              {s.uptime_seconds > 0 ? duration(s.uptime_seconds) : "—"}
-            </TemplateField>
-            <TemplateField label="RAM">
-              {s.memory_mb > 0 ? `${s.memory_mb.toFixed(0)} MB` : "—"}
-            </TemplateField>
-            <TemplateField label="jogadores">
-              {s.state === "running"
-                ? `${s.players.length}${s.max_players ? ` / ${s.max_players}` : ""}`
-                : "—"}
-            </TemplateField>
-            <TemplateField label={s.grace_left_seconds > 0 ? "carência" : "vazio há"}>
-              {s.state !== "running"
-                ? "—"
-                : s.grace_left_seconds > 0
-                  ? `${duration(s.grace_left_seconds)} sem desligar`
-                  : duration(s.empty_for_seconds)}
-            </TemplateField>
-          </dl>
+          {running ? (
+            <>
+              <Label as="h2">quem está dentro</Label>
+              <div className="mt-3">
+                <PlayerList players={s.players} max={s.max_players} idle={s.idle_minutes} />
+              </div>
+              <dl className="mt-5 grid grid-cols-2 gap-x-8 gap-y-4 border-t border-borda pt-4 sm:grid-cols-4">
+                <TemplateField label="no ar há">
+                  {s.uptime_seconds > 0 ? duration(s.uptime_seconds) : "agora"}
+                </TemplateField>
+                <TemplateField label="RAM">
+                  {s.memory_mb > 0 ? `${s.memory_mb.toFixed(0)} MB` : s.memory}
+                </TemplateField>
+                <TemplateField label="cabem">
+                  {s.max_players || "—"}
+                </TemplateField>
+                <TemplateField
+                  label={s.grace_left_seconds > 0 ? "não desliga por" : "vazio há"}
+                >
+                  {s.grace_left_seconds > 0
+                    ? duration(s.grace_left_seconds)
+                    : duration(s.empty_for_seconds)}
+                </TemplateField>
+              </dl>
+            </>
+          ) : starting ? (
+            <>
+              <Label as="h2">ligando</Label>
+              <div className="mt-3 max-w-[26rem]">
+                <Phases s={s} />
+              </div>
+            </>
+          ) : (
+            <>
+              <Label as="h2">agora</Label>
+              <p className="mt-2 text-sm text-fraco">{sleepingLine(s)}</p>
+              <dl className="mt-5 grid grid-cols-2 gap-x-8 gap-y-4 border-t border-borda pt-4 sm:grid-cols-4">
+                <TemplateField label="RAM reservada">{s.memory}</TemplateField>
+                <TemplateField label="desliga vazio após">
+                  {s.idle_minutes} min
+                </TemplateField>
+                <TemplateField label="acordar no login">
+                  {s.wake_on_connect ? "ligado" : "desligado"}
+                </TemplateField>
+                <TemplateField label="quem pode jogar">
+                  {s.whitelist.length === 0 ? "ninguém" : s.whitelist.length}
+                </TemplateField>
+              </dl>
+            </>
+          )}
           <ServerActions s={s} onChanged={reload} className="mt-5" />
         </Card>
 
-        {s.state === "running" && (
-          <Card className="p-5">
-            <Label>conectados agora</Label>
-            {s.players.length === 0 ? (
-              <p className="mt-2 text-[13px] text-tenue">
-                ninguém — desliga sozinho depois de {s.idle_minutes} min
-                vazio
-              </p>
-            ) : (
-              <ul className="mt-2.5 flex flex-wrap gap-2">
-                {s.players.map((j) => (
-                  <li
-                    key={j}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-borda px-2.5 py-1 text-[13px]"
-                  >
-                    <span className="size-1.5 rounded-full bg-noar" />
-                    {j}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        )}
+        <Card className="p-5">
+          <Label as="h2">linha do tempo</Label>
+          <div className="mt-3">
+            {events === null ? <ListSkeleton rows={5} /> : <Timeline events={events} />}
+          </div>
+        </Card>
 
         <WhitelistCard s={s} onChanged={reload} />
         <ServerSettings s={s} onChanged={reload} />
         <LogsCard id={s.id} />
-
-        <Card className="p-5">
-          <Label>histórico de sessões</Label>
-          <div className="mt-3">
-            <SessionList sessions={sessions} showServer={false} limit={12} />
-          </div>
-        </Card>
-
         <Maintenance s={s} />
       </div>
+
+      {tab === "overview" && (
+        <div className="fixed inset-x-0 bottom-[calc(4.6rem+env(safe-area-inset-bottom,0px))] z-30 px-4 md:hidden">
+          <div className="rounded-full border border-borda bg-superficie/95 p-1 shadow-lg backdrop-blur">
+            <ServerActions s={s} onChanged={reload} compact stretch />
+          </div>
+        </div>
+      )}
     </>
   );
 }
 
-export function ServerActions({
-  s,
-  onChanged,
-  className = "",
-}: {
-  s: Server;
-  onChanged: () => void;
-  className?: string;
-}) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const busyNow = s.action !== "" || busy !== null;
-
-  async function run(action: "start" | "stop" | "restart") {
-    setBusy(action);
-    setError("");
-    try {
-      await api.action(s.id, action);
-      onChanged();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
+function sleepingLine(s: Server): string {
+  if (s.state === "stopping") return "salvando o mundo e desligando";
+  if (s.action === "applying") return "aplicando a lista de mods";
+  if (s.always_on) return "parado, mas marcado como sempre ligado";
+  if (s.wake_on_connect && s.whitelist.length > 0) {
+    return "dormindo — acorda sozinho quando alguém da lista entrar, ou no botão aqui embaixo";
   }
+  if (s.wake_on_connect) return "dormindo — e não tem ninguém na lista para acordar";
+  return "dormindo — só liga no botão";
+}
 
-  const isStopped = s.state === "stopped";
-
+function PlayerList({
+  players,
+  max,
+  idle,
+}: {
+  players: string[];
+  max: number;
+  idle: number;
+}) {
+  if (players.length === 0) {
+    return (
+      <p className="text-sm text-fraco">
+        ninguém dentro — desliga sozinho depois de {idle} min vazio
+      </p>
+    );
+  }
   return (
-    <div className={className}>
-      <div className="flex flex-wrap gap-2">
-        {isStopped ? (
-          <Button
-            variant="primary"
-            icon={<Play size={14} strokeWidth={2} />}
-            loading={busy === "start" || s.action === "starting" || s.action === "preparing"}
-            disabled={busyNow || s.demo}
-            onClick={() => run("start")}
+    <>
+      <ul className="flex flex-wrap gap-2">
+        {players.map((p) => (
+          <li
+            key={p}
+            className="entrando inline-flex max-w-full items-center gap-2 rounded-lg border border-borda py-1 pr-2.5 pl-1.5 text-sm"
           >
-            Ligar
-          </Button>
-        ) : (
-          <>
-            <Button
-              icon={<Square size={13} strokeWidth={2} />}
-              loading={busy === "stop" || s.action === "stopping"}
-              disabled={busyNow || s.demo}
-              onClick={() => run("stop")}
-            >
-              Desligar
-            </Button>
-            <Button
-              icon={<RotateCcw size={14} strokeWidth={1.9} />}
-              loading={busy === "restart" || s.action === "restarting"}
-              disabled={busyNow || s.demo}
-              onClick={() => run("restart")}
-            >
-              Reiniciar
-            </Button>
-          </>
-        )}
-        {s.state === "starting" && (
-          <span className="self-center text-[12.5px] text-fraco">
-            esperando o RCON responder — costuma levar de 30s a 2 min
-          </span>
-        )}
-      </div>
-      {error && <p className="mt-2 text-[12.5px] text-alerta">{error}</p>}
-    </div>
+            <Avatar nick={p} size={22} />
+            <span className="truncate">{p}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-meta text-tenue tabular-nums">
+        {players.length}
+        {max > 0 ? ` de ${max}` : ""} dentro agora
+      </p>
+    </>
   );
 }
 
 function WhitelistCard({ s, onChanged }: { s: Server; onChanged: () => void }) {
-  const [text, setTexto] = useState(s.whitelist.join(", "));
-  const [setSaving2, setSaving] = useState(false);
+  const [text, setText] = useState(s.whitelist.join(", "));
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const current = s.whitelist.join(", ");
   const changed = text.trim() !== current.trim();
 
   useEffect(() => {
-    setTexto(s.whitelist.join(", "));
+    setText(s.whitelist.join(", "));
   }, [s.whitelist]);
 
   async function save() {
@@ -279,10 +314,10 @@ function WhitelistCard({ s, onChanged }: { s: Server; onChanged: () => void }) {
 
   return (
     <Card className="p-5">
-      <Label>quem pode jogar</Label>
-      <p className="mt-2 text-[12.5px] leading-relaxed text-fraco">
-        Esta lista faz duas coisas: vai para o <code>whitelist.json</code> do
-        servidor e decide quem consegue <strong>acordar</strong> o servidor
+      <Label as="h2">quem pode jogar (whitelist)</Label>
+      <p className="mt-2 max-w-[68ch] text-meta leading-relaxed text-fraco">
+        Esta lista faz duas coisas: entra na lista de permitidos do próprio
+        Minecraft e decide quem consegue <strong>acordar</strong> o servidor
         dormindo. Lista vazia significa ninguém — de propósito, porque a porta
         do jogo fica aberta para a internet.
       </p>
@@ -290,7 +325,7 @@ function WhitelistCard({ s, onChanged }: { s: Server; onChanged: () => void }) {
       {s.whitelist.length === 0 && (
         <div className="mt-3">
           <Notice tone="warning">
-            Whitelist vazia: ninguém acorda e ninguém entra neste servidor.
+            Lista vazia: ninguém acorda e ninguém entra neste servidor.
           </Notice>
         </div>
       )}
@@ -300,9 +335,10 @@ function WhitelistCard({ s, onChanged }: { s: Server; onChanged: () => void }) {
           {s.whitelist.map((n) => (
             <li
               key={n}
-              className="rounded-lg border border-borda px-2 py-0.5 text-[12.5px]"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-borda py-0.5 pr-2 pl-1 text-meta"
             >
-              {n}
+              <Avatar nick={n} size={18} />
+              <span className="truncate">{n}</span>
             </li>
           ))}
         </ul>
@@ -313,29 +349,38 @@ function WhitelistCard({ s, onChanged }: { s: Server; onChanged: () => void }) {
           label="nicks separados por vírgula"
           value={text}
           onChange={(e) => {
-            setTexto(e.target.value);
+            setText(e.target.value);
             setSaved(false);
           }}
           placeholder="Edu, Rafa, Bia"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           help={
             s.state === "running"
-              ? "Com o servidor no ar, a mudança é aplicada na hora por RCON."
+              ? "Com o servidor no ar, a mudança vale na hora."
               : undefined
           }
         />
       </div>
-      {error && <p className="mt-2 text-[12.5px] text-alerta">{error}</p>}
+      {error && (
+        <div className="mt-2">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
       <div className="mt-3 flex items-center gap-3">
         <Button
           variant="primary"
-          loading={setSaving2}
+          loading={saving}
           disabled={!changed || s.demo}
           onClick={save}
         >
-          Salvar whitelist
+          Salvar lista
         </Button>
         {saved && !changed && (
-          <span className="text-[12.5px] text-noar">salva</span>
+          <span role="status" className="text-meta text-noar">
+            salva
+          </span>
         )}
       </div>
     </Card>
@@ -348,7 +393,7 @@ function ServerSettings({ s, onChanged }: { s: Server; onChanged: () => void }) 
   const [grace, setGrace] = useState(String(s.grace_minutes));
   const [memory, setMemory] = useState(s.memory);
   const [motd, setMotd] = useState(s.sleeping_motd);
-  const [setSaving2, setSaving] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [needsRecreate, setNeedsRecreate] = useState(false);
   const [rconValue, setRconValue] = useState<string | null>(null);
@@ -384,49 +429,60 @@ function ServerSettings({ s, onChanged }: { s: Server; onChanged: () => void }) 
 
   return (
     <Card className="p-5">
-      <Label>configurações</Label>
+      <Label as="h2">configurações</Label>
       <form onSubmit={save} className="mt-4 grid gap-4 sm:grid-cols-2">
-        <TextField label="nome" value={name} onChange={(e) => setName(e.target.value)} />
         <TextField
-          label="RAM da JVM"
+          label="nome"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <TextField
+          label="RAM do servidor"
           value={memory}
           onChange={(e) => setMemory(e.target.value)}
-          help="só vale no próximo container"
+          help="vale quando o servidor for recriado"
         />
         <TextField
           label="desliga vazio após (min)"
           type="number"
+          inputMode="numeric"
           min={1}
           value={idle}
           onChange={(e) => setIdle(e.target.value)}
         />
         <TextField
-          label="carência pós-ligada (min)"
+          label="não desliga nos primeiros (min)"
           type="number"
+          inputMode="numeric"
           min={1}
           value={grace}
           onChange={(e) => setGrace(e.target.value)}
-          help="não desliga nesses primeiros minutos"
+          help="tempo de folga depois de ligar"
         />
         <TextField
-          label="MOTD dormindo"
+          label="mensagem na lista do Minecraft (dormindo)"
           value={motd}
           onChange={(e) => setMotd(e.target.value)}
           className="sm:col-span-2"
         />
         <div className="sm:col-span-2">
-          <Button type="submit" variant="primary" loading={setSaving2} disabled={s.demo}>
+          <Button type="submit" variant="primary" loading={saving} disabled={s.demo}>
             Salvar
           </Button>
         </div>
       </form>
 
-      {error && <p className="mt-3 text-[12.5px] text-alerta">{error}</p>}
+      {error && (
+        <div className="mt-3">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
       {needsRecreate && (
         <div className="mt-4">
           <Notice tone="warning">
             Salvo — mas RAM, imagem e variáveis do jogo só mudam quando o
-            container é recriado. O mundo e o histórico não se perdem nisso.
+            servidor é recriado (em manutenção, aqui embaixo). O mundo e o
+            histórico não se perdem nisso.
           </Notice>
         </div>
       )}
@@ -434,7 +490,7 @@ function ServerSettings({ s, onChanged }: { s: Server; onChanged: () => void }) 
       <div className="mt-5 space-y-4 border-t border-borda pt-4">
         <Toggle
           label="Sempre ligado"
-          description="Ignora o auto-desligar e religa sozinho se cair."
+          description="Não desliga sozinho e religa se cair."
           on={s.always_on}
           disabled={s.demo}
           onChange={async (v) => {
@@ -444,7 +500,7 @@ function ServerSettings({ s, onChanged }: { s: Server; onChanged: () => void }) 
         />
         <Toggle
           label="Acordar quando alguém entrar"
-          description="Responde a lista de servidores com “dormindo” e liga no login de quem está na whitelist."
+          description="Aparece como “dormindo” na lista do Minecraft e liga sozinho quando alguém da lista tenta entrar."
           on={s.wake_on_connect}
           disabled={s.demo}
           onChange={async (v) => {
@@ -454,48 +510,65 @@ function ServerSettings({ s, onChanged }: { s: Server; onChanged: () => void }) 
         />
       </div>
 
-      <dl className="mt-5 grid grid-cols-2 gap-x-8 gap-y-4 border-t border-borda pt-4 sm:grid-cols-3">
-        <TemplateField label="porta do jogo">{s.game_port || "—"}</TemplateField>
-        <TemplateField label="pasta de dados">{s.data_dir}</TemplateField>
-        <TemplateField label="container">painel-{s.id}</TemplateField>
-        <div className="sm:col-span-3">
-          <Label>variáveis do jogo</Label>
-          <ul className="mt-1.5 flex flex-wrap gap-1.5">
-            {Object.entries(s.env).map(([k, v]) => (
-              <li
-                key={k}
-                className="rounded-md border border-borda px-1.5 py-0.5 font-mono text-[11.5px] text-fraco"
-              >
-                {k}={v}
-              </li>
-            ))}
-          </ul>
+      <div className="mt-5 border-t border-borda pt-4">
+        <Label as="h2">senha de administração do servidor</Label>
+        <p className="mt-2 max-w-[68ch] text-meta leading-relaxed text-fraco">
+          O painel criou esta senha e usa ela sozinho, para falar com o
+          servidor enquanto ele está no ar. Quem joga nunca precisa dela.
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <code className="min-w-0 truncate font-mono text-meta text-fraco">
+            {rconValue ?? "••••••••••••"}
+          </code>
+          {!rconValue && (
+            <Button
+              size="sm"
+              icon={<Eye size={13} strokeWidth={1.9} />}
+              onClick={async () => {
+                const r = await api.rconPassword(s.id);
+                setRconValue(r.rcon_password);
+              }}
+            >
+              ver
+            </Button>
+          )}
         </div>
-        <div className="sm:col-span-3">
-          <Label>senha do RCON</Label>
-          <div className="mt-1.5 flex items-center gap-2">
-            <code className="font-mono text-[12.5px] text-fraco">
-              {rconValue ?? "••••••••••••"}
-            </code>
-            {!rconValue && (
-              <Button
-                icon={<Eye size={13} strokeWidth={1.9} />}
-                onClick={async () => {
-                  const r = await api.rconPassword(s.id);
-                  setRconValue(r.rcon_password);
-                }}
-                className="h-7 px-2 text-[12px]"
-              >
-                ver
-              </Button>
-            )}
+      </div>
+
+      <details className="mt-5 border-t border-borda pt-4">
+        <summary className="cursor-pointer text-sm text-fraco hover:text-tinta">
+          detalhes técnicos
+        </summary>
+        <dl className="mt-4 grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">
+          <TemplateField label="identificador">{s.id}</TemplateField>
+          <TemplateField label="container">painel-{s.id}</TemplateField>
+          <TemplateField label="imagem" title={s.image}>
+            {s.image}
+          </TemplateField>
+          <TemplateField label="pasta de dados" title={s.data_dir}>
+            {s.data_dir}
+          </TemplateField>
+          <TemplateField label="porta do jogo">{s.game_port || "—"}</TemplateField>
+          <div className="sm:col-span-3">
+            <Label>variáveis do container</Label>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {Object.entries(s.env).map(([k, v]) => (
+                <li
+                  key={k}
+                  className="max-w-full truncate rounded-md border border-borda px-1.5 py-0.5 font-mono text-micro text-fraco"
+                  title={`${k}=${v}`}
+                >
+                  {k}={v}
+                </li>
+              ))}
+            </ul>
           </div>
-          <p className="mt-1 text-[12px] text-tenue">
-            Gerada pelo painel. O RCON escuta só na rede do Docker, nunca no
-            host.
+          <p className="text-meta text-tenue sm:col-span-3">
+            A senha de administração acima é a senha de RCON. O RCON escuta só
+            na rede do Docker, nunca na máquina.
           </p>
-        </div>
-      </dl>
+        </dl>
+      </details>
     </Card>
   );
 }
@@ -509,14 +582,14 @@ function Maintenance({ s }: { s: Server }) {
 
   return (
     <Card className="p-5">
-      <Label>manutenção</Label>
+      <Label as="h2">manutenção</Label>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[13px] font-medium">Recriar o container</p>
-          <p className="text-[12.5px] text-fraco">
-            Aplica RAM, imagem e variáveis novas. A pasta de dados (o mundo) e
-            o histórico de sessões não se perdem.
+        <div className="min-w-0 max-w-[62ch]">
+          <p className="text-sm font-medium">Recriar o servidor</p>
+          <p className="text-meta text-fraco">
+            Aplica RAM, imagem e variáveis novas. A pasta com o mundo e o
+            histórico não se perdem.
           </p>
         </div>
         <Button
@@ -540,18 +613,19 @@ function Maintenance({ s }: { s: Server }) {
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-borda pt-4">
-        <div className="min-w-0">
-          <p className="text-[13px] font-medium">Remover do painel</p>
-          <p className="text-[12.5px] text-fraco">
-            Apaga o cadastro e o container. <strong>A pasta de dados fica
-            onde está</strong> — o painel nunca apaga mundo de jogo.
+        <div className="min-w-0 max-w-[62ch]">
+          <p className="text-sm font-medium">Remover do painel</p>
+          <p className="text-meta text-fraco">
+            Apaga o cadastro e desmonta o servidor.{" "}
+            <strong>A pasta com o mundo fica onde está</strong> — o painel nunca
+            apaga mundo de jogo.
           </p>
           {confirming && (
-            <p className="mt-1.5 text-[12.5px] text-fraco">
+            <p className="mt-1.5 text-meta text-fraco">
               O mundo continua em{" "}
-              <code className="font-mono">{s.data_dir}</code>. Para usar de
-              novo, crie um servidor com o mesmo nome e marque “reaproveitar a
-              pasta”.
+              <code className="font-mono break-all">{s.data_dir}</code>. Para
+              usar de novo, crie um servidor com o mesmo nome e marque
+              “reaproveitar a pasta”.
             </p>
           )}
         </div>
@@ -585,18 +659,24 @@ function Maintenance({ s }: { s: Server }) {
           </Button>
         )}
       </div>
-      {error && <p className="mt-3 text-[12.5px] text-alerta">{error}</p>}
+      {error && (
+        <div className="mt-3">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
     </Card>
   );
 }
 
 function LogsCard({ id }: { id: string }) {
-  const [lines, setLines] = useState<string[]>([]);
+  const [lines, setLines] = useState<string[] | null>(null);
   const [warning, setWarning] = useState("");
+  const [open, setOpen] = useState(false);
   const [follow, setFollow] = useState(true);
   const box = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
+    if (!open) return;
     let alive = true;
     const load = async () => {
       try {
@@ -605,7 +685,7 @@ function LogsCard({ id }: { id: string }) {
         setLines(r.lines ?? []);
         setWarning(r.warning ?? "");
       } catch {
-        
+        if (alive) setLines([]);
       }
     };
     load();
@@ -614,35 +694,55 @@ function LogsCard({ id }: { id: string }) {
       alive = false;
       clearInterval(t);
     };
-  }, [id]);
+  }, [id, open]);
 
   useEffect(() => {
-    if (follow && box.current) {
+    if (open && follow && box.current) {
       box.current.scrollTop = box.current.scrollHeight;
     }
-  }, [lines, follow]);
+  }, [lines, follow, open]);
 
   return (
     <Card className="overflow-hidden">
-      <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3">
-        <Label>logs do container</Label>
-        <label className="flex items-center gap-1.5 text-[12px] text-fraco">
-          <input
-            type="checkbox"
-            checked={follow}
-            onChange={(e) => setFollow(e.target.checked)}
-            className="accent-current"
-          />
-          seguir o fim
-        </label>
-      </div>
-      {warning && <p className="px-5 pb-3 text-[12.5px] text-tenue">{warning}</p>}
-      <pre
-        ref={box}
-        className="max-h-[22rem] overflow-auto border-t border-borda bg-elevada px-5 py-4 font-mono text-[11.5px] leading-[1.65] whitespace-pre-wrap text-fraco"
-      >
-        {lines.length ? lines.join("\n") : "sem logs ainda"}
-      </pre>
+      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary className="flex cursor-pointer items-center justify-between gap-3 px-5 py-4 text-sm text-fraco hover:text-tinta">
+          <span>o que o servidor escreveu (log)</span>
+          <span className="text-meta text-tenue">
+            {open ? "esconder" : "mostrar"}
+          </span>
+        </summary>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3">
+          {warning ? (
+            <p className="text-meta text-tenue">{warning}</p>
+          ) : (
+            <p className="text-meta text-tenue">
+              as últimas 300 linhas, direto do servidor
+            </p>
+          )}
+          <label className="flex h-8 items-center gap-1.5 text-meta text-fraco">
+            <input
+              type="checkbox"
+              checked={follow}
+              onChange={(e) => setFollow(e.target.checked)}
+              className="size-3.5 accent-current"
+            />
+            seguir o fim
+          </label>
+        </div>
+        <pre
+          ref={box}
+          tabIndex={0}
+          aria-label="log do servidor"
+          className="max-h-[22rem] overflow-auto overscroll-contain border-t border-borda bg-elevada px-5 py-4 font-mono text-micro leading-[1.65] break-words whitespace-pre-wrap text-fraco"
+        >
+          {lines === null
+            ? "carregando…"
+            : lines.length
+              ? lines.join("\n")
+              : "nada ainda — o servidor não escreveu nenhuma linha"}
+        </pre>
+      </details>
     </Card>
   );
 }

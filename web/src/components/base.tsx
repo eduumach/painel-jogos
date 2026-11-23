@@ -6,15 +6,18 @@ function cx(...cs: (string | false | undefined)[]) {
 }
 
 type ButtonVariant = "primary" | "secondary";
+type ButtonSize = "md" | "sm";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
+  size?: ButtonSize;
   icon?: ReactNode;
   loading?: boolean;
 }
 
 export function Button({
   variant = "secondary",
+  size = "md",
   icon,
   loading,
   children,
@@ -23,9 +26,14 @@ export function Button({
   ...rest
 }: ButtonProps) {
   const base =
-    "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3.5 " +
-    "text-[13px] font-medium whitespace-nowrap transition-colors " +
-    "disabled:cursor-not-allowed";
+    "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium " +
+    "whitespace-nowrap transition-[transform,background-color,border-color,color,opacity] " +
+    "duration-150 ease-[var(--ease-out)] active:scale-[0.98] " +
+    "disabled:cursor-not-allowed disabled:active:scale-100";
+  const sizes: Record<ButtonSize, string> = {
+    md: "h-9 px-3.5 text-sm",
+    sm: "h-8 px-2.5 text-meta",
+  };
   const styles: Record<ButtonVariant, string> = {
     primary:
       "bg-contraste text-contraste-tinta hover:opacity-85 active:opacity-75 " +
@@ -38,7 +46,8 @@ export function Button({
     <button
       {...rest}
       disabled={disabled || loading}
-      className={cx(base, styles[variant], className)}
+      aria-busy={loading || undefined}
+      className={cx(base, sizes[size], styles[variant], className)}
     >
       {loading ? <Spinner /> : icon}
       {children}
@@ -65,7 +74,7 @@ export function Card({
   return (
     <div
       className={cx(
-        "rounded-card border border-borda bg-superficie",
+        "rounded-card border border-borda bg-superficie shadow-card",
         className,
       )}
     >
@@ -88,6 +97,11 @@ const dotColors: Record<ServerState, string> = {
   stopping: "bg-espera",
 };
 
+const actionLabels: Record<string, string> = {
+  preparing: "baixando a imagem",
+  applying: "aplicando mods",
+};
+
 const textColors: Record<ServerState, string> = {
   running: "text-noar",
   stopped: "text-fraco",
@@ -99,28 +113,35 @@ export function AppState({
   state,
   action,
   size = "normal",
+  announce,
 }: {
   state: ServerState;
   action?: string;
   size?: "normal" | "large";
+  announce?: boolean;
 }) {
-  const transient = state === "starting" || state === "stopping";
-  const text =
-    action === "preparing" ? "baixando image" : (labels[state] ?? state);
+  const busy = action === "applying" || action === "preparing";
+  const tone = busy ? "starting" : state;
+  const transient = busy || state === "starting" || state === "stopping";
+  const text = actionLabels[action ?? ""] ?? (labels[state] ?? state);
   return (
     <span
+      role={announce ? "status" : undefined}
       className={cx(
-        "inline-flex items-center gap-2 font-medium",
-        textColors[state],
-        size === "large" ? "text-[15px]" : "text-[13px]",
+        "inline-flex items-center gap-2 font-medium transition-colors duration-300",
+        textColors[tone],
+        size === "large" ? "text-lg" : "text-sm",
       )}
     >
       <span
+        key={`${tone}-${busy}`}
         className={cx(
-          "rounded-full",
-          dotColors[state],
+          "rounded-full transition-colors duration-300",
+          dotColors[tone],
           size === "large" ? "size-2.5" : "size-2",
           transient && "pulsando",
+          state === "stopped" && !busy && "respirando",
+          state === "running" && "acordou",
         )}
       />
       {text}
@@ -128,32 +149,52 @@ export function AppState({
   );
 }
 
-export function Label({ children }: { children: ReactNode }) {
-  return (
-    <span className="text-[11px] font-medium tracking-wide text-tenue uppercase">
-      {children}
-    </span>
-  );
+export function Label({
+  children,
+  as = "span",
+}: {
+  children: ReactNode;
+  as?: "span" | "h2";
+}) {
+  const className =
+    "text-micro font-medium tracking-wide text-tenue uppercase";
+  if (as === "h2") return <h2 className={className}>{children}</h2>;
+  return <span className={className}>{children}</span>;
 }
 
 export function TemplateField({
   label,
   children,
+  title,
 }: {
   label: string;
   children: ReactNode;
+  title?: string;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <Label>{label}</Label>
-      <div className="truncate text-[13px] text-tinta">{children}</div>
+      <div className="truncate text-sm text-tinta tabular-nums" title={title}>
+        {children}
+      </div>
     </div>
   );
 }
 
-export function Empty({ children }: { children: ReactNode }) {
+export function Empty({
+  children,
+  hint,
+}: {
+  children: ReactNode;
+  hint?: ReactNode;
+}) {
   return (
-    <p className="px-1 py-8 text-center text-[13px] text-tenue">{children}</p>
+    <div className="px-1 py-8 text-center">
+      <p className="text-sm text-fraco">{children}</p>
+      {hint && (
+        <p className="mx-auto mt-1 max-w-[46ch] text-meta text-tenue">{hint}</p>
+      )}
+    </div>
   );
 }
 
@@ -163,18 +204,14 @@ export function PageTitle({
   actions,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
     <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-[22px] font-semibold tracking-[-0.01em] text-tinta">
-          {title}
-        </h1>
-        {subtitle && (
-          <p className="mt-1 text-[13px] text-fraco">{subtitle}</p>
-        )}
+      <div className="min-w-0">
+        <h1 className="text-title font-semibold text-tinta">{title}</h1>
+        {subtitle && <p className="mt-1.5 text-sm text-fraco">{subtitle}</p>}
       </div>
       {actions}
     </header>
@@ -186,9 +223,67 @@ export function Bar({ fraction }: { fraction: number }) {
   return (
     <div className="h-1 w-full overflow-hidden rounded-full bg-borda">
       <div
-        className="h-full rounded-full bg-fraco transition-[width] duration-500"
-        style={{ width: `${pct}%` }}
+        className="h-full origin-left rounded-full bg-fraco transition-transform duration-500 ease-[var(--ease-out)]"
+        style={{ transform: `scaleX(${pct / 100})` }}
       />
+    </div>
+  );
+}
+
+export function Progress({ label }: { label: string }) {
+  return (
+    <div role="status" className="flex items-center gap-2.5">
+      <span className="relative h-1 w-full max-w-[12rem] overflow-hidden rounded-full bg-borda">
+        <span className="correndo absolute inset-y-0 left-0 w-1/5 rounded-full bg-fraco" />
+      </span>
+      <span className="text-meta text-fraco tabular-nums">{label}</span>
+    </div>
+  );
+}
+
+export function Skeleton({ className }: { className?: string }) {
+  return <span className={cx("esqueleto block rounded-md", className)} />;
+}
+
+export function CardsSkeleton({ rows = 3 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="carregando" className="grid gap-4">
+      {Array.from({ length: rows }, (_, i) => (
+        <Card key={i} className="p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="w-full max-w-[14rem] space-y-2">
+              <Skeleton className="h-4 w-2/3" />
+              <Skeleton className="h-3 w-full" />
+            </div>
+            <Skeleton className="h-3 w-20" />
+          </div>
+          <div className="mt-6 flex gap-8">
+            {Array.from({ length: 3 }, (_, k) => (
+              <div key={k} className="w-20 space-y-2">
+                <Skeleton className="h-2.5 w-full" />
+                <Skeleton className="h-3 w-2/3" />
+              </div>
+            ))}
+          </div>
+          <div className="mt-6 flex gap-2">
+            <Skeleton className="h-9 w-24 rounded-lg" />
+            <Skeleton className="h-9 w-24 rounded-lg" />
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+export function ListSkeleton({ rows = 4 }: { rows?: number }) {
+  return (
+    <div aria-busy="true" aria-label="carregando" className="space-y-3">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex items-center justify-between gap-4">
+          <Skeleton className="h-3 w-40" />
+          <Skeleton className="h-3 w-16" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -206,21 +301,27 @@ export function TextField({
 }) {
   return (
     <label className="block">
-      <span className="text-[11px] font-medium tracking-wide text-tenue uppercase">
+      <span className="text-micro font-medium tracking-wide text-tenue uppercase">
         {label}
       </span>
       <input
         {...rest}
+        aria-invalid={error ? true : undefined}
         className={cx(
-          "mt-1.5 h-9 w-full rounded-lg border bg-superficie px-3 text-[13.5px] text-tinta placeholder:text-tenue",
-          error ? "border-alerta" : "border-borda",
+          "mt-1.5 h-9 w-full rounded-lg border bg-superficie px-3 text-base text-tinta",
+          "transition-colors duration-150 placeholder:text-tenue",
+          error ? "border-alerta" : "border-borda hover:border-borda-forte",
           className,
         )}
       />
       {help && !error && (
-        <span className="mt-1 block text-[12px] text-tenue">{help}</span>
+        <span className="mt-1 block text-meta text-tenue">{help}</span>
       )}
-      {error && <span className="mt-1 block text-[12px] text-alerta">{error}</span>}
+      {error && (
+        <span role="alert" className="mt-1 block text-meta text-alerta">
+          {error}
+        </span>
+      )}
     </label>
   );
 }
@@ -238,13 +339,14 @@ export function Select({
 }) {
   return (
     <label className="block">
-      <span className="text-[11px] font-medium tracking-wide text-tenue uppercase">
+      <span className="text-micro font-medium tracking-wide text-tenue uppercase">
         {label}
       </span>
       <select
         {...rest}
         className={cx(
-          "mt-1.5 h-9 w-full rounded-lg border border-borda bg-superficie px-2.5 text-[13.5px] text-tinta",
+          "mt-1.5 h-9 w-full rounded-lg border border-borda bg-superficie px-2.5 text-base text-tinta",
+          "transition-colors duration-150 hover:border-borda-forte",
           className,
         )}
       >
@@ -254,7 +356,7 @@ export function Select({
           </option>
         ))}
       </select>
-      {help && <span className="mt-1 block text-[12px] text-tenue">{help}</span>}
+      {help && <span className="mt-1 block text-meta text-tenue">{help}</span>}
     </label>
   );
 }
@@ -275,8 +377,10 @@ export function Toggle({
   return (
     <div className="flex items-center justify-between gap-4">
       <div className="min-w-0">
-        <p className="text-[13px] font-medium text-tinta">{label}</p>
-        {description && <p className="text-[12.5px] text-fraco">{description}</p>}
+        <p className="text-sm font-medium text-tinta">{label}</p>
+        {description && (
+          <p className="max-w-[62ch] text-meta text-fraco">{description}</p>
+        )}
       </div>
       <button
         type="button"
@@ -286,14 +390,16 @@ export function Toggle({
         disabled={disabled}
         onClick={() => onChange(!on)}
         className={cx(
-          "relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40",
+          "relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200",
+          "before:absolute before:-inset-2.5 before:content-[''] disabled:opacity-40",
           on ? "bg-contraste" : "bg-borda-forte",
         )}
       >
         <span
           className={cx(
-            "absolute top-0.5 size-4 rounded-full bg-superficie transition-[left]",
-            on ? "left-[1.125rem]" : "left-0.5",
+            "absolute top-0.5 left-0.5 size-4 rounded-full bg-superficie",
+            "transition-transform duration-200 ease-[var(--ease-out)]",
+            on ? "translate-x-4" : "translate-x-0",
           )}
         />
       </button>
@@ -311,7 +417,7 @@ export function Notice({
   return (
     <p
       className={cx(
-        "rounded-lg border px-3 py-2 text-[12.5px]",
+        "rounded-lg border px-3 py-2 text-meta",
         tone === "warning"
           ? "border-espera/40 bg-elevada text-espera"
           : "border-borda bg-elevada text-fraco",
@@ -322,9 +428,17 @@ export function Notice({
   );
 }
 
+export function ErrorText({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className="text-meta text-alerta">
+      {children}
+    </p>
+  );
+}
+
 export function Badge({ children }: { children: ReactNode }) {
   return (
-    <span className="rounded-md border border-borda px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-tenue uppercase">
+    <span className="shrink-0 rounded-md border border-borda px-1.5 py-0.5 text-micro font-medium tracking-wide text-tenue uppercase">
       {children}
     </span>
   );

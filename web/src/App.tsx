@@ -11,6 +11,8 @@ import { Players } from "./screens/Players";
 import { Activity } from "./screens/Activity";
 import { Settings } from "./screens/Settings";
 import { Empty } from "./components/base";
+import { DevDataSwitch } from "./dev/Switch";
+import { devSet } from "./dev/worst";
 
 export function App() {
   const [me, setEu] = useState<Me | null>(null);
@@ -40,11 +42,13 @@ export function App() {
 
   return (
     <BrowserRouter>
+      {import.meta.env.DEV && devSet() && <DevDataSwitch />}
       <Routes>
         <Route
           element={
             <Layout
               system={state?.system}
+              servers={state?.servers}
               connection={connection}
               onSignOut={refreshMe}
             />

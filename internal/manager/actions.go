@@ -24,6 +24,7 @@ func (g *Manager) StartServer(ctx context.Context, id, reason string) error {
 		return err
 	}
 	g.setAction(s, "preparing")
+	g.beginPhases(s)
 	go func() {
 		defer s.opMu.Unlock()
 		defer g.setAction(s, "")
@@ -93,6 +94,7 @@ func (g *Manager) StopServer(ctx context.Context, id, reason string) error {
 		slog.Info("servidor desligado", "server", id, "reason", reason)
 		s.mu.Lock()
 		s.state, s.ip, s.players, s.memoryMB, s.emptySince = Stopped, "", nil, 0, nil
+		s.phase, s.phases = "", nil
 		s.mu.Unlock()
 		g.notify()
 	}()
@@ -105,6 +107,7 @@ func (g *Manager) RestartServer(ctx context.Context, id, reason string) error {
 		return err
 	}
 	g.setAction(s, "restarting")
+	g.beginPhases(s)
 	go func() {
 		defer s.opMu.Unlock()
 		defer g.setAction(s, "")

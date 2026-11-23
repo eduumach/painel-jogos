@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Build em três estágios. O dragon não tem Go nem precisa ter: tudo é
+# Build em três estágios. A máquina não precisa ter Go nem Node: tudo é
 # compilado em container e o que sobra é um binário único, sem runtime de
 # Node e sem cgo.
 

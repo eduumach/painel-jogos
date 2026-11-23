@@ -303,7 +303,8 @@ func (g *Manager) ApplyModsAndWait(ctx context.Context, id string) (ApplyOutcome
 	slog.Info("aplicando mods", "server", id, "mods", slugs, "was_up", wasUp)
 	_ = g.st.LogEvent(id, "mods_applied", reason+": "+strings.Join(slugs, ","))
 
-	g.setAction(s, "preparing")
+	g.setAction(s, "applying")
+	g.beginPhases(s)
 	closed, _ := g.st.CloseAllSessions(id, time.Now(), "container recriado: "+reason)
 	if err := g.dk.Recreate(ctx, tpl.Spec(cfg, g.op.Network), stopTimeoutSeconds); err != nil {
 		g.failed(s, "aplicar mods", err)

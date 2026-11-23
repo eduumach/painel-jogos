@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -240,5 +241,59 @@ func TestMigrationOnFreshDatabase(t *testing.T) {
 	}
 	if servers, err := st.Servers(); err != nil || len(servers) != 0 {
 		t.Errorf("banco novo não devia ter servidor: %v (%v)", servers, err)
+	}
+}
+
+func TestMigrationTranslatesLeftoverEventKinds(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "painel.db")
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"painel_configurado", "senha_trocada", "token_criado", "token_revogado"} {
+		if _, err := db.Exec(
+			`INSERT INTO events (server_id, kind, detail, created_at) VALUES (NULL, ?, 'x', 0)`,
+			kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	rows, err := st.Events("", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range rows {
+		if strings.ContainsAny(e.Kind, "ãç") || strings.HasPrefix(e.Kind, "token_c") && e.Kind != "token_created" {
+			t.Errorf("tipo não traduzido: %q", e.Kind)
+		}
+	}
+	want := map[string]bool{
+		"panel_configured": false, "password_changed": false,
+		"token_created": false, "token_revoked": false,
+	}
+	for _, e := range rows {
+		if _, ok := want[e.Kind]; ok {
+			want[e.Kind] = true
+		}
+	}
+	for k, found := range want {
+		if !found {
+			t.Errorf("evento %q não apareceu traduzido: %+v", k, rows)
+		}
 	}
 }

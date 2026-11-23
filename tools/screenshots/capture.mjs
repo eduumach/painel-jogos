@@ -1,43 +1,50 @@
-// Tira screenshots de todas as screens do painel, em light e dark, mais uma
-// em width de mobile.
-//
-// O enquadramento é feito medindo a height real da página e ajustando a
-// viewport antes de shoot — em vez de usar fullPage, que estragaria a
-// barra lateral (ela é `position: fixed` e ficaria só no topo da imagem).
-
 import { mkdir, writeFile } from "node:fs/promises";
 import puppeteer from "puppeteer-core";
 
 const BASE = process.env.PANEL_URL ?? "http://127.0.0.1:8099";
 const PASSWORD = process.env.PANEL_PASSWORD ?? "";
 const OUT_DIR = process.env.OUT_DIR ?? "/capturas";
+const SCALE = Number(process.env.SCALE ?? 2);
 const MAX_HEIGHT = 4200;
 
-const SIZES = [
-  { name: "desktop", width: 1440, height: 900 },
-  { name: "mobile", width: 390, height: 844 },
-];
+const VARIANTS = (
+  process.env.VARIANTS ?? "light:1440:light,dark:1440:dark,mobile:390:light"
+)
+  .split(",")
+  .map((spec) => {
+    const [suffix, width, theme] = spec.split(":");
+    return { suffix, width: Number(width), theme };
+  });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function fitViewport(page, width, minHeight) {
-  // Volta ao sizeanho base antes de medir: a página tem `min-h-dvh`, então
-  // medir com a viewport esticada da captura anterior faria a height crescer
-  // sozinha a cada tela.
-  await page.setViewport({ width: width, height: minHeight, deviceScaleFactor: 2 });
-  await wait(250);
+const READY = { waitUntil: "domcontentloaded", timeout: 60000 };
 
-  // Mede a página e cresce a viewport até ela caber inteira.
+async function open(page, url) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await page.goto(url, READY);
+      return;
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      console.error("  tentando de novo:", e.message);
+      await wait(1500);
+    }
+  }
+}
+
+async function fitViewport(page, width, minHeight) {
+  // Measure from the base height: the page is min-h-dvh, so measuring with a
+  // viewport already stretched by the previous shot grows it screen by screen.
+  await page.setViewport({ width, height: minHeight, deviceScaleFactor: SCALE });
+  await wait(250);
   const height = await page.evaluate(() =>
     Math.ceil(
-      Math.max(
-        document.body.scrollHeight,
-        document.documentElement.scrollHeight,
-      ),
+      Math.max(document.body.scrollHeight, document.documentElement.scrollHeight),
     ),
   );
   const target = Math.min(MAX_HEIGHT, Math.max(minHeight, height + 8));
-  await page.setViewport({ width: width, height: target, deviceScaleFactor: 2 });
+  await page.setViewport({ width, height: target, deviceScaleFactor: SCALE });
   await wait(350);
 }
 
@@ -53,7 +60,6 @@ const browser = await puppeteer.launch({
     "--no-sandbox",
     "--disable-dev-shm-usage",
     "--hide-scrollbars",
-    "--force-device-scale-factor=2",
     "--font-render-hinting=none",
   ],
 });
@@ -62,125 +68,110 @@ await mkdir(OUT_DIR, { recursive: true });
 const taken = [];
 
 try {
-  for (const theme of ["light", "dark"]) {
-    for (const size of SIZES) {
-      // Só vale a pena uma passada de mobile: o visual é o mesmo.
-      if (size.name === "mobile" && theme === "dark") continue;
+  for (const variant of VARIANTS) {
+    const { suffix, width, theme } = variant;
+    const minHeight = width < 500 ? 844 : 900;
 
-      // Contexto isolado por passada: senão o cookie da passada anterior
-      // continua valendo e a tela de entrada nunca aparece.
-      const context = await browser.createBrowserContext();
-      const page = await context.newPage();
-      await page.setViewport({
-        width: size.width,
-        height: size.height,
-        deviceScaleFactor: 2,
-      });
-      await page.emulateMediaFeatures([
-        { name: "prefers-color-scheme", value: theme === "dark" ? "dark" : "light" },
-      ]);
-      page.on("pageerror", (e) => console.error("  erro na página:", e.message));
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    await page.setViewport({ width, height: minHeight, deviceScaleFactor: SCALE });
+    await page.emulateMediaFeatures([
+      { name: "prefers-color-scheme", value: theme === "dark" ? "dark" : "light" },
+    ]);
+    page.on("pageerror", (e) => console.error("  erro na página:", e.message));
 
-      const suffix = size.name === "mobile" ? "mobile" : theme;
-      console.log(`\n[${theme} / ${size.name}]`);
+    console.log(`\n[${suffix} / ${width} / ${theme}]`);
 
-      // 1. tela de entrada (antes do login)
-      await page.goto(`${BASE}/`, { waitUntil: "networkidle2" });
-      await wait(600);
-      const signinFile = `01-signin-${suffix}.png`;
-      await shoot(page, signinFile, size.width, size.height);
-      taken.push(signinFile);
+    await open(page, `${BASE}/`);
+    await wait(600);
+    const signinFile = `01-signin-${suffix}.png`;
+    await shoot(page, signinFile, width, minHeight);
+    taken.push(signinFile);
 
-      // login pela própria tela, como um humano faria
-      await page.type('input[type="password"]', PASSWORD, { delay: 8 });
-      await Promise.all([
-        page.click('button[type="submit"]'),
-        page.waitForNetworkIdle({ idleTime: 700 }).catch(() => {}),
-      ]);
-      await wait(1800);
+    await page.type('input[type="password"]', PASSWORD, { delay: 8 });
+    await Promise.all([
+      page.click('button[type="submit"]'),
+      page.waitForNetworkIdle({ idleTime: 700 }).catch(() => {}),
+    ]);
+    await wait(1800);
 
-      // descobre um servidor para a tela de detalhe: o que está no ar, se houver
-      const wanted = process.env.TARGET_SERVER ?? "";
-      const target = await page.evaluate(async (wanted) => {
-        const r = await fetch("/api/servers");
-        const s = await r.json();
-        if (!Array.isArray(s) || s.length === 0) return null;
-        if (wanted && s.some((x) => x.id === wanted)) return wanted;
-        return (s.find((x) => x.state === "running") ?? s[0]).id;
-      }, wanted);
+    const wanted = process.env.TARGET_SERVER ?? "";
+    const target = await page.evaluate(async (wanted) => {
+      const r = await fetch("/api/servers");
+      const s = await r.json();
+      if (!Array.isArray(s) || s.length === 0) return null;
+      if (wanted && s.some((x) => x.id === wanted)) return wanted;
+      return (s.find((x) => x.state === "running") ?? s[0]).id;
+    }, wanted);
 
-      const screens = [
-        { name: "02-servers", route: "/" },
-        { name: "03-server", route: target ? `/server/${target}` : "/" },
-        { name: "04-players", route: "/players" },
-        { name: "05-activity", route: "/activity" },
-        { name: "06-settings", route: "/settings" },
-        { name: "07-new-server", route: "/new" },
-      ];
+    const screens = [
+      { name: "02-servers", route: "/" },
+      { name: "03-server", route: target ? `/server/${target}` : "/" },
+      { name: "04-players", route: "/players" },
+      { name: "05-activity", route: "/activity" },
+      { name: "06-settings", route: "/settings" },
+      { name: "07-new-server", route: "/new" },
+    ];
 
-      for (const t of screens) {
-        await page.goto(`${BASE}${t.route}`, { waitUntil: "networkidle2" });
-        // dá tempo do SSE entregar o primeiro estado e das listas carregarem
-        await wait(1600);
-        const file = `${t.name}-${suffix}.png`;
-        await shoot(page, file, size.width, size.height);
-        taken.push(file);
-      }
+    for (const t of screens) {
+      await open(page, `${BASE}${t.route}`);
+      await wait(1600);
+      const file = `${t.name}-${suffix}.png`;
+      await shoot(page, file, width, minHeight);
+      taken.push(file);
+    }
 
-      // 09: a aba de mods, que precisa de um clique
-      if (target) {
-        await page.goto(`${BASE}/server/${target}`, { waitUntil: "networkidle2" });
-        await wait(1200);
-        const openedMods = await page.evaluate(() => {
-          const b = [...document.querySelectorAll("nav button")].find(
-            (x) => x.textContent.trim() === "Mods",
-          );
-          if (!b) return false;
-          b.click();
-          return true;
-        });
-        if (openedMods) {
-          await wait(2000);
-          const file = `09-mods-${suffix}.png`;
-          await shoot(page, file, size.width, size.height);
-          taken.push(file);
-        }
-      }
-
-      // 08: formulário do template preenchido, para mostrar os campos
-      await page.goto(`${BASE}/new`, { waitUntil: "networkidle2" });
+    if (target) {
+      await open(page, `${BASE}/server/${target}`);
       await wait(1200);
-      const clicked = await page.evaluate(() => {
-        const b = document.querySelector("main button");
+      const openedMods = await page.evaluate(() => {
+        const b = [...document.querySelectorAll("nav button")].find(
+          (x) => x.textContent.trim() === "Mods",
+        );
         if (!b) return false;
         b.click();
         return true;
       });
-      if (clicked) {
-        await wait(900);
-        await page.evaluate(() => {
-          const fields = document.querySelectorAll("input, select");
-          const first = fields[0];
-          if (first) {
-            first.value = "Minecraft da Galera";
-            first.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-          const all = [...document.querySelectorAll("input")];
-          const wl = all[all.length - 1];
-          if (wl) {
-            wl.value = "Edu, Rafa, Bia, Léo";
-            wl.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-        });
-        await wait(700);
-        const file = `08-new-filled-${suffix}.png`;
-        await shoot(page, file, size.width, size.height);
+      if (openedMods) {
+        await wait(2200);
+        const file = `09-mods-${suffix}.png`;
+        await shoot(page, file, width, minHeight);
         taken.push(file);
       }
-
-      await page.close();
-      await context.close();
     }
+
+    await open(page, `${BASE}/new`);
+    await wait(1200);
+    const clicked = await page.evaluate(() => {
+      const b = document.querySelector("main button");
+      if (!b) return false;
+      b.click();
+      return true;
+    });
+    if (clicked) {
+      await wait(900);
+      await page.evaluate(() => {
+        const fields = document.querySelectorAll("input, select");
+        const first = fields[0];
+        if (first) {
+          first.value = "Minecraft da Galera";
+          first.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        const all = [...document.querySelectorAll("input")];
+        const wl = all[all.length - 1];
+        if (wl) {
+          wl.value = "Edu, Rafa, Bia, Léo";
+          wl.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      });
+      await wait(700);
+      const file = `08-new-filled-${suffix}.png`;
+      await shoot(page, file, width, minHeight);
+      taken.push(file);
+    }
+
+    await page.close();
+    await context.close();
   }
 
   await writeFile(`${OUT_DIR}/index.txt`, taken.join("\n") + "\n");

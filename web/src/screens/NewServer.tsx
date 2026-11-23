@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight } from "../icons";
 import { ApiError, api, type TemplateField, type Template } from "../api";
 import {
   Notice,
@@ -11,6 +11,7 @@ import {
   Select,
   PageTitle,
   Empty,
+  CardsSkeleton,
 } from "../components/base";
 
 export function NewServer() {
@@ -66,7 +67,14 @@ export function NewServer() {
     }
   }
 
-  if (!templates) return <Empty>carregando…</Empty>;
+  if (!templates) {
+    return (
+      <>
+        <PageTitle title="Novo servidor" />
+        <CardsSkeleton rows={2} />
+      </>
+    );
+  }
 
   if (!chosen) {
     return (
@@ -88,25 +96,25 @@ export function NewServer() {
               <button
                 key={t.id}
                 onClick={() => choose(t)}
-                className="group rounded-card border border-borda bg-superficie p-5 text-left transition-colors hover:bg-elevada"
+                className="group rounded-card border border-borda bg-superficie p-5 text-left transition-colors hover:border-borda-forte hover:bg-elevada"
               >
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0">
-                    <p className="text-[15px] font-semibold tracking-[-0.01em]">
+                    <p className="text-lg font-semibold tracking-[-0.01em]">
                       {t.name}
                     </p>
-                    <p className="mt-1 text-[13px] text-fraco">{t.description}</p>
-                    <p className="mt-2 text-[12px] text-tenue">
+                    <p className="mt-1 text-sm text-fraco">{t.description}</p>
+                    <p className="mt-2 text-meta text-tenue">
                       {t.image}
                       {t.wake_on_connect && " · acorda quando alguém entra"}
                       {t.player_discovery?.length > 0 &&
-                        ` · players por ${t.player_discovery.join(" + ")}`}
+                        ` · jogadores por ${t.player_discovery.join(" + ")}`}
                     </p>
                   </div>
                   <ChevronRight
                     size={16}
                     strokeWidth={1.75}
-                    className="mt-1 shrink-0 text-tenue transition-transform group-hover:translate-x-0.5"
+                    className="mt-1 shrink-0 text-tenue transition-colors group-hover:text-tinta"
                   />
                 </div>
               </button>
@@ -121,7 +129,7 @@ export function NewServer() {
     <>
       <button
         onClick={() => setChosen(null)}
-        className="mb-5 text-[12.5px] text-fraco hover:text-tinta"
+        className="mb-5 text-meta text-fraco hover:text-tinta"
       >
         ← outro jogo
       </button>
@@ -144,10 +152,10 @@ export function NewServer() {
 
         <Card className="p-5">
           <Label>como vai ficar</Label>
-          <dl className="mt-3 space-y-1.5 text-[13px]">
-            <Row label="id / container">
+          <dl className="mt-3 space-y-1.5 text-sm">
+            <Row label="identificador">
               {suggestedId ? (
-                <code className="font-mono text-[12.5px]">
+                <code className="font-mono text-meta">
                   {suggestedId} · painel-{suggestedId}
                 </code>
               ) : (
@@ -155,11 +163,11 @@ export function NewServer() {
               )}
             </Row>
             <Row label="imagem">
-              <code className="font-mono text-[12.5px]">{chosen.image}</code>
+              <code className="font-mono text-meta">{chosen.image}</code>
             </Row>
-            <Row label="senha do RCON">
+            <Row label="senha de administração">
               <span className="text-fraco">
-                gerada automaticamente e guardada no banco
+                criada pelo painel, só ele usa
               </span>
             </Row>
           </dl>
@@ -167,10 +175,9 @@ export function NewServer() {
             (Number(portValue) < range[0] || Number(portValue) > range[1]) && (
               <div className="mt-4">
                 <Notice tone="warning">
-                  A porta {portValue} não está publicada no host (a faixa
-                  é {range[0]}–{range[1]}). O servidor vai subir, mas ninguém de
-                  fora da máquina consegue entrar até a porta ser publicada no
-                  compose.yml.
+                  A porta {portValue} está fora da faixa publicada nesta máquina
+                  ({range[0]}–{range[1]}). O servidor sobe, mas ninguém de fora
+                  consegue entrar enquanto essa porta não for publicada.
                 </Notice>
               </div>
             )}
@@ -181,12 +188,12 @@ export function NewServer() {
         {existingDir && (
           <Card className="p-5">
             <Label>a pasta já existe</Label>
-            <p className="mt-2 text-[12.5px] leading-relaxed text-fraco">
+            <p className="mt-2 max-w-[68ch] text-meta leading-relaxed text-fraco">
               Tem um mundo em <code className="font-mono">{existingDir}</code>.
               O painel não apaga mundo sozinho: ou você reaproveita o que está
               lá, ou escolhe outro nome para o servidor.
             </p>
-            <label className="mt-3 flex items-center gap-2 text-[13px]">
+            <label className="mt-3 flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 checked={reuseDir}
@@ -212,9 +219,10 @@ export function NewServer() {
             Cancelar
           </Button>
         </div>
-        <p className="text-[12px] text-tenue">
+        <p className="text-meta text-tenue">
           Criar não liga nada: o servidor nasce dormindo. A pasta de dados é
-          criada vazia e o container só aparece na primeira vez que ele subir.
+          criada vazia, e o servidor só é montado de verdade na primeira vez
+          que ele ligar.
         </p>
       </form>
     </>

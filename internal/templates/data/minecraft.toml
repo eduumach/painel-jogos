@@ -59,7 +59,7 @@ help = "Número exato (1.21.4) ou LATEST para a mais nova."
 
 [[field]]
 key = "type"
-label = "Tipo de servidor"
+label = "Tipo de servidor (vanilla, com mods, com plugins)"
 type = "choice"
 options = ["VANILLA", "PAPER", "FABRIC", "FORGE", "NEOFORGE"]
 default = "VANILLA"
@@ -67,22 +67,20 @@ env = "TYPE"
 
 [[field]]
 key = "memory"
-label = "RAM para a JVM"
+label = "RAM do servidor"
 type = "choice"
 options = ["1G", "2G", "3G", "4G", "6G", "8G"]
 default = "2G"
 attribute = "memory"
-help = "O dragon tem 15 GB no total, compartilhados com o Jellyfin e companhia."
 
 [[field]]
 key = "port"
-label = "Porta no dragon"
+label = "Porta do jogo"
 type = "number"
 default = "25565"
 min = 25565
 max = 25570
 attribute = "game_port"
-help = "Precisa estar publicada no compose.yml (hoje: 25565 a 25570)."
 
 [[field]]
 key = "idle_minutes"
@@ -112,14 +110,14 @@ env = "DIFFICULTY"
 
 [[field]]
 key = "motd"
-label = "MOTD (servidor no ar)"
+label = "Mensagem na lista do Minecraft (no ar)"
 type = "text"
-default = "Servidor do dragon"
+default = "Servidor de Minecraft"
 env = "MOTD"
 
 [[field]]
 key = "sleeping_motd"
-label = "MOTD (dormindo)"
+label = "Mensagem na lista do Minecraft (dormindo)"
 type = "text"
 default = "§b§lDormindo§r §7— entre para ligar o servidor"
 attribute = "sleeping_motd"

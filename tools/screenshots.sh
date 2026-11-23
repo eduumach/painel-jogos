@@ -5,6 +5,9 @@
 #
 # Precisa do painel no ar e da senha dele:
 #   PANEL_PASSWORD='...' ./tools/screenshots.sh
+#
+# VARIANTS escolhe sufixo:largura:tema por passada; SCALE é o device pixel
+# ratio; OUT_DIR é onde as imagens caem.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,6 +35,8 @@ docker run --rm \
   -e OUT_DIR=/capturas \
   -e TZ="${TZ:-America/Sao_Paulo}" \
   -e TARGET_SERVER="${TARGET_SERVER:-}" \
+  -e VARIANTS="${VARIANTS:-}" \
+  -e SCALE="${SCALE:-2}" \
   -v "$OUT_DIR:/capturas" \
   painel-screenshots
 

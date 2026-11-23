@@ -39,6 +39,24 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	return v.Version, nil
 }
 
+type HostInfo struct {
+	MemoryTotalMB float64
+	CPUs          int
+	OSType        string
+}
+
+func (c *Client) Info(ctx context.Context) (HostInfo, error) {
+	i, err := c.cli.Info(ctx)
+	if err != nil {
+		return HostInfo{}, err
+	}
+	return HostInfo{
+		MemoryTotalMB: float64(i.MemTotal) / (1024 * 1024),
+		CPUs:          i.NCPU,
+		OSType:        i.OSType,
+	}, nil
+}
+
 type Spec struct {
 	Name    string
 	Image   string

@@ -139,9 +139,9 @@ func (s *Store) querySessions(q string, args ...any) ([]Session, error) {
 }
 
 type Total struct {
-	Player   string
-	Sessions int
-	Seconds  int64
+	Player   string `json:"player"`
+	Sessions int    `json:"sessions"`
+	Seconds  int64  `json:"seconds"`
 }
 
 func (s *Store) TotalsByPlayer(days int) ([]Total, error) {

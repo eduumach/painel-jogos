@@ -1,98 +1,77 @@
-import { useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import {
   Activity,
-  Gamepad2,
+  Gamepad,
   LogOut,
-  Menu,
   PlusCircle,
   Settings,
   Users,
-  X,
-} from "lucide-react";
-import type { SystemInfo } from "../api";
+} from "../icons";
+import type { Server, SystemInfo } from "../api";
 import { api } from "../api";
 import { Bar } from "./base";
+import { Palette, SearchButton } from "./Palette";
 import { gb } from "../format";
 
 const navItems = [
-  { to: "/", label: "Servidores", Icon: Gamepad2 },
-  { to: "/new", label: "Novo servidor", Icon: PlusCircle },
+  { to: "/", label: "Servidores", Icon: Gamepad },
+  { to: "/new", label: "Novo", Icon: PlusCircle },
   { to: "/players", label: "Jogadores", Icon: Users },
   { to: "/activity", label: "Atividade", Icon: Activity },
-  { to: "/settings", label: "Configurações", Icon: Settings },
+  { to: "/settings", label: "Ajustes", Icon: Settings },
 ];
 
 export function Layout({
   system,
+  servers = [],
   connection,
   onSignOut,
 }: {
   system?: SystemInfo;
+  servers?: Server[];
   connection: string;
   onSignOut: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
-
   return (
     <div className="min-h-dvh bg-fundo">
-      {}
-      <div className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-borda bg-fundo px-4 md:hidden">
-        <button
-          onClick={() => setMenuOpen(true)}
-          aria-label="abrir menu"
-          className="-ml-1.5 rounded-lg p-1.5 text-fraco hover:bg-realce"
-        >
-          <Menu size={18} strokeWidth={1.75} />
-        </button>
-        <span className="text-[13px] font-semibold tracking-[-0.01em]">
+      <Palette servers={servers} />
+
+      <a
+        href="#conteudo"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-60 focus:rounded-lg focus:border focus:border-borda focus:bg-superficie focus:px-3 focus:py-2 focus:text-sm"
+      >
+        ir para o conteúdo
+      </a>
+
+      <div className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-borda bg-fundo px-4 pt-[env(safe-area-inset-top,0px)] md:hidden">
+        <span className="text-sm font-semibold tracking-[-0.01em]">
           painel de jogos
         </span>
-        <ConnectionDot connection={connection} className="ml-auto" />
+        <ConnectionDot connection={connection} className="ml-1.5" />
+        <SearchButton className="ml-auto h-9" />
       </div>
 
-      {}
-      {menuOpen && (
-        <button
-          aria-label="fechar menu"
-          onClick={() => setMenuOpen(false)}
-          className="fixed inset-0 z-40 bg-black/20 md:hidden"
-        />
-      )}
-
-      <aside
-        className={[
-          "fixed inset-y-0 left-0 z-50 flex w-[244px] flex-col border-r border-borda bg-fundo",
-          "transition-transform duration-200 md:translate-x-0",
-          menuOpen ? "translate-x-0" : "-translate-x-full",
-        ].join(" ")}
-      >
-        <div className="flex h-14 shrink-0 items-center justify-between px-5">
-          <div className="flex items-center gap-2">
-            <span className="text-[13.5px] font-semibold tracking-[-0.01em]">
-              painel de jogos
-            </span>
-            <ConnectionDot connection={connection} />
-          </div>
-          <button
-            onClick={() => setMenuOpen(false)}
-            aria-label="fechar menu"
-            className="rounded-lg p-1 text-fraco hover:bg-realce md:hidden"
-          >
-            <X size={16} strokeWidth={1.75} />
-          </button>
+      <aside className="fixed inset-y-0 left-0 z-50 hidden w-[244px] flex-col border-r border-borda bg-fundo pl-[env(safe-area-inset-left,0px)] md:flex">
+        <div className="flex h-14 shrink-0 items-center gap-2 px-5">
+          <span className="text-base font-semibold tracking-[-0.01em]">
+            painel de jogos
+          </span>
+          <ConnectionDot connection={connection} />
         </div>
 
-        <nav className="flex flex-1 flex-col gap-0.5 px-3">
+        <div className="px-3 pb-2">
+          <SearchButton className="h-9 w-full" />
+        </div>
+
+        <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto overscroll-contain px-3">
           {navItems.map(({ to, label, Icon }) => (
             <NavLink
               key={to}
               to={to}
               end={to === "/"}
-              onClick={() => setMenuOpen(false)}
               className={({ isActive }) =>
                 [
-                  "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors",
+                  "flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors",
                   isActive
                     ? "bg-realce font-medium text-tinta"
                     : "text-fraco hover:bg-realce hover:text-tinta",
@@ -100,19 +79,19 @@ export function Layout({
               }
             >
               <Icon size={16} strokeWidth={1.75} />
-              {label}
+              {label === "Novo" ? "Novo servidor" : label}
             </NavLink>
           ))}
         </nav>
 
-        <div className="shrink-0 space-y-3 px-5 pb-5">
+        <div className="shrink-0 space-y-3 px-5 pt-3 pb-5">
           {system && <MachineSummary system={system} />}
           <button
             onClick={async () => {
               await api.signOut();
               onSignOut();
             }}
-            className="flex items-center gap-2 text-[12px] text-tenue transition-colors hover:text-tinta"
+            className="flex h-8 items-center gap-2 text-meta text-tenue transition-colors hover:text-tinta"
           >
             <LogOut size={14} strokeWidth={1.75} />
             sair
@@ -120,34 +99,61 @@ export function Layout({
         </div>
       </aside>
 
-      <main className="md:pl-[244px]">
-        <div className="mx-auto w-full max-w-5xl px-5 py-8 md:px-10 md:py-10">
+      <main id="conteudo" className="md:pl-[244px]">
+        <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-10 md:py-10 md:pb-10">
           <Outlet />
         </div>
       </main>
+
+      <nav
+        aria-label="seções do painel"
+        className="fixed inset-x-0 bottom-0 z-40 flex justify-center pb-[max(0.5rem,env(safe-area-inset-bottom))] md:hidden"
+      >
+        <ul className="flex items-center gap-0.5 rounded-full border border-borda bg-superficie/95 p-1 shadow-lg backdrop-blur">
+          {navItems.map(({ to, label, Icon }) => (
+            <li key={to}>
+              <NavLink
+                to={to}
+                end={to === "/"}
+                className={({ isActive }) =>
+                  [
+                    "flex h-12 w-[4.1rem] flex-col items-center justify-center gap-0.5 rounded-full text-micro transition-colors",
+                    isActive
+                      ? "bg-realce font-medium text-tinta"
+                      : "text-tenue active:bg-realce",
+                  ].join(" ")
+                }
+              >
+                <Icon size={18} strokeWidth={1.75} />
+                {label}
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </nav>
     </div>
   );
 }
 
 function MachineSummary({ system }: { system: SystemInfo }) {
-  const used = system.host_ram_total_mb - system.host_ram_free_mb;
-  const hasRam = system.host_ram_total_mb > 0;
+  const total = system.containers_ram_total_mb;
+  const used = system.containers_ram_used_mb;
   return (
     <div className="space-y-2 border-t border-borda pt-4">
-      <div className="flex items-baseline justify-between text-[11.5px]">
-        <span className="text-tenue">RAM da máquina</span>
-        <span className="text-fraco tabular-nums">
-          {hasRam ? `${gb(used)} / ${gb(system.host_ram_total_mb)}` : "—"}
-        </span>
-      </div>
-      {hasRam && <Bar fraction={used / Math.max(1, system.host_ram_total_mb)} />}
-      <p className="text-[11.5px] text-tenue">
+      {total > 0 && (
+        <>
+          <div className="flex items-baseline justify-between gap-2 text-micro">
+            <span className="text-tenue">RAM dos servidores</span>
+            <span className="text-fraco tabular-nums">
+              {gb(used)} / {gb(total)}
+            </span>
+          </div>
+          <Bar fraction={used / total} />
+        </>
+      )}
+      <p className="text-micro text-tenue">
         {system.servers_running} de {system.servers_total} no ar
-        {system.players_online > 0 &&
-          ` · ${system.players_online} jogando`}
-      </p>
-      <p className="text-[11.5px] text-tenue tabular-nums">
-        controlador: {system.controller_rss_mb.toFixed(0)} MB
+        {system.players_online > 0 && ` · ${system.players_online} jogando`}
       </p>
     </div>
   );
@@ -161,11 +167,14 @@ function ConnectionDot({
   className?: string;
 }) {
   const live = connection === "live";
+  const text = live ? "ao vivo" : "sem conexão com o painel";
   return (
     <span
-      title={live ? "ao vivo" : "sem conexão com o controlador"}
+      role="img"
+      aria-label={text}
+      title={text}
       className={[
-        "size-1.5 shrink-0 rounded-full",
+        "size-1.5 shrink-0 rounded-full transition-colors duration-300",
         live ? "bg-noar" : "bg-espera pulsando",
         className,
       ].join(" ")}

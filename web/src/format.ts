@@ -42,7 +42,11 @@ export function relativeDay(unix: number): string {
 }
 
 export function gb(mb: number): string {
-  return `${(mb / 1024).toFixed(1)} GB`;
+  const v = (mb / 1024).toLocaleString("pt-BR", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
+  return `${v} GB`;
 }
 
 export function mb(v: number): string {

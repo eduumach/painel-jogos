@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cliente mínimo do protocolo do Minecraft, para testar o gateway do painel.
 
-Não existe cliente de Minecraft no dragon, então é com isto que se prova o
+Sem cliente de Minecraft na máquina, é com isto que se prova o
 wake-on-connect.
 
     ./mcping.py status localhost 25565           # Server List Ping: lê o MOTD

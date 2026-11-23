@@ -205,6 +205,140 @@ independente do que tenha sobrado da tentativa anterior.
 O preço, que é consciente: um `.jar` posto na mão dentro de `mods/` some na
 próxima aplicação. Quem manda na lista é o painel.
 
+## 9. Contraste: os rótulos eram bonitos e ilegíveis
+
+**Onde no código:** `web/src/index.css`
+
+A cor terciária (`--c-tenue`) pintava todo rótulo em caixa alta, toda ajuda de
+campo, toda data e todo estado vazio — e tinha **2,79:1** no tema claro e
+**3,66:1** no escuro, contra os 4,5:1 que a WCAG pede para texto pequeno. O
+verde do "no ar" e o âmbar do "subindo" tinham 3,38:1 no claro: justamente as
+palavras que dizem se dá para jogar agora.
+
+A correção escurece a cor terciária **e** a secundária, para não perder os três
+degraus de hierarquia:
+
+| token | antes (claro) | depois (claro) | antes (escuro) | depois (escuro) |
+|---|---|---|---|---|
+| `fraco` | 5,35 | 6,72 | 6,96 | 6,96 |
+| `tenue` | 2,79 ❌ | 4,98 ✅ | 3,66 ❌ | 5,40 ✅ |
+| `noar` | 3,38 ❌ | 5,06 ✅ | 9,39 | 9,39 |
+| `espera` | 3,38 ❌ | 5,63 ✅ | 8,38 | 8,38 |
+| `borda` | 1,24 | 1,24 | 1,24 (card sumia) | 1,48 |
+
+O preço: o cinza dos rótulos ficou menos delicado. Legibilidade ganha de
+delicadeza numa ferramenta de uso diário.
+
+## 10. Ligar mostra as fases de verdade, lidas do log, em vez de um spinner
+
+**Onde no código:** `internal/manager/phase.go`, `web/src/components/Phases.tsx`
+
+Ligar um Minecraft leva de 30 s a 3 min, e o painel sabia disso só como
+"subindo". O container escreve o que está fazendo: `[init]`, as linhas de
+download do mc-image-helper, `Preparing level`, `Preparing spawn area: 45%` e
+o `Done (31.456s)!`. O observador de log, que já existia para contar quem
+entrou e saiu, passou a ler também a fase e a guardar o instante de cada uma.
+
+A tela mostra a lista do que já aconteceu com o tempo de cada etapa, a barra
+de porcentagem do mundo quando ela existe, e o que vem a seguir. Nenhum número
+é inventado: se o log não disser, a tela não diz.
+
+Duas armadilhas resolvidas: o itzg volta a escrever linhas de `[init]` depois
+dos downloads (a fase só anda para a frente) e o log continua vindo com o
+servidor no ar (só conta fase enquanto o estado é `starting`).
+
+## 11. A RAM da máquina vem do Docker, não de `/proc/meminfo`
+
+**Onde no código:** `internal/dockersvc/dockersvc.go`, `internal/web/web.go`
+
+`/proc/meminfo` não existe no Windows — o painel mostrava zero lá. O daemon do
+Docker responde `MemTotal` e `NCPU` em qualquer sistema (`client.Info`), e no
+Windows com WSL2 devolve a memória da VM, que é o teto real de um servidor de
+jogo naquela máquina. A RAM total do Windows seria um número bonito e mentiroso.
+
+Com isso o indicador mudou de sentido: não é mais "RAM da máquina" com o uso do
+sistema inteiro, é **"RAM dos servidores"**, e o uso é a soma do que os
+containers de jogo estão consumindo — que o painel já media por container. Se o
+Docker não responder, a tela esconde o indicador em vez de mostrar zero.
+
+O mesmo número alimenta a dica do campo de RAM na criação do servidor, que
+antes dizia uma frase escrita para a máquina de uma pessoa só.
+
+## 12. O avatar do jogador é buscado pelo painel, nunca pelo navegador
+
+**Onde no código:** `internal/web/avatar.go`, `web/src/components/Avatar.tsx`
+
+A cabeça do skin é o pixel art que o produto já tem de graça, e ela identifica
+um jogador mais rápido que qualquer ícone. Mas apontar o `<img>` direto para um
+serviço de fora entregaria a cada render os nicks e o IP de quem abriu a tela.
+
+Então o painel busca no servidor, guarda em disco (`<dados>/avatares/`, validade
+de 7 dias) e serve dali. O UUID sai primeiro do `usercache.json` que o próprio
+servidor de jogo escreveu — mais confiável que perguntar por nome — e só quando
+não tem é que se pergunta à Mojang; a resposta negativa também fica em cache,
+para não repetir a pergunta a cada tela.
+
+Quando não há skin (nick inventado, serviço fora, sem internet), o painel
+desenha um avatar determinístico: cor do matiz derivada do hash do nick mais as
+iniciais. Nunca aparece caixa quebrada. O nick continua escrito ao lado: o
+avatar soma, não substitui.
+
+Fontes: Crafatar por UUID, Minotar por nome, as duas em constantes no alto do
+arquivo para trocar fácil.
+
+## 13. Dois jeitos de ícone, e a recomendação é o traço
+
+**Onde no código:** `web/src/icons.tsx`, `web/src/icons-pixel.ts`, `web/src/variant.ts`
+
+O pedido foi testar pixelarticons (MIT) no lugar do lucide. Os dois estão no
+painel, escolhidos em **Ajustes → aparência**, e os traçados dos 23 ícones
+usados foram copiados para um arquivo só, com o aviso de licença, para não
+carregar um pacote de 1036 ícones por causa de 23.
+
+A recomendação é **manter o traço (lucide) e deixar o pixel só no avatar**, por
+um motivo medido, não por gosto: o pixelarticons é desenhado numa grade de 24
+unidades. Em 24 px cada unidade cai num pixel inteiro e o desenho sai nítido;
+em 12 px cai em meio pixel, que só fecha em tela de densidade 2×; em 16 ou 18 px
+— os tamanhos que a interface usa — a unidade cai em 0,67 ou 0,75 de pixel e o
+ícone sai borrado em qualquer tela. Ou se desenha a interface inteira em torno
+de 24 px, engordando tudo, ou se aceita ícone borrado ao lado de texto nítido.
+
+A referência que o Edu mandou concorda: nas quatro imagens, o pixel está no
+avatar, no mascote e na textura de fundo — **os ícones de interface são de
+traço**. É o avatar que dá o sotaque de Minecraft, e ele já está lá.
+
+A escolha continua sendo dele: é uma chave em Ajustes, não uma decisão trancada.
+
+## 14. No celular, barra de abas em vez de gaveta
+
+**Onde no código:** `web/src/components/Layout.tsx`
+
+A gaveta lateral tinha dois problemas: ela ficava no DOM fora da tela e
+continuava recebendo o Tab (o teclado entrava num menu invisível), e toda
+navegação custava dois toques, o primeiro deles no canto mais longe do polegar.
+
+Virou uma barra de abas flutuante, com alvo de 48 px, dentro do alcance do
+polegar e com a área segura do aparelho respeitada. A gaveta deixou de existir
+— o que também fez o problema de foco sumir, em vez de ser remendado com
+`inert`. Na tela do servidor, a ação principal ganhou uma barra própria logo
+acima das abas: no celular, "Ligar" não fica no topo da página.
+
+## 15. Uma linha do tempo, não três lugares
+
+**Onde no código:** `web/src/components/Timeline.tsx`
+
+Log do container, histórico de sessões e eventos eram três listas diferentes,
+em três lugares, com três formatos. Quem abre o painel quer saber o que
+aconteceu com o servidor — não em qual das três listas isso foi registrado.
+
+Agora é uma linha do tempo só, em português corrido ("21:08 ligou · 21:09 Edu
+entrou · 22:14 desligou"), com a carinha de quem entrou e saiu, agrupada por
+dia. O log cru continua disponível, recolhido, no fim da página: quem precisa
+dele sabe o que está procurando.
+
+O mesmo componente desenha a tela de Atividade, que é a mesma coisa sem filtro
+de servidor.
+
 ## Decisões curtas, registradas no próprio código
 
 Estas cabem em uma ou duas linhas e ficam ao lado do código que elas explicam,
@@ -224,6 +358,9 @@ que é onde são úteis. A lista existe para saber que elas estão lá:
 | o token do pack vai na URL porque link de download não manda cabeçalho | `internal/web/mrpack.go` |
 | User-Agent genérico nas chamadas ao Modrinth, sem nada de pessoal | `internal/modrinth/modrinth.go` |
 | uma conexão só no SQLite (modernc não gosta de escrita concorrente) | `internal/store/store.go` |
+| campo com menos de 16 px faz o Safari do iPhone dar zoom e não voltar | `web/src/index.css` |
+| a animação de entrada do card usa `@starting-style`, senão ela repetiria a cada estado do SSE | `web/src/index.css` |
+| o tipo de evento é gravado em inglês; a migração 2 traduz o que ficou para trás | `internal/store/migrate.go` |
 
 Para o que é operação — como subir, como atualizar, onde fica cada coisa — o
 lugar é o [README](../README.md).

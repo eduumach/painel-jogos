@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const schemaVersion = 1
+const schemaVersion = 2
 
 // legacyTables maps the original Portuguese tables to the temporary name they
 // are parked under while their rows are copied into the English schema.
@@ -26,6 +26,21 @@ func migrate(db *sql.DB) error {
 	if version >= schemaVersion {
 		if _, err := db.Exec(schema); err != nil {
 			return fmt.Errorf("criar esquema: %w", err)
+		}
+		return nil
+	}
+
+	// A migração 1 traduziu os tipos de evento, mas quatro deles continuaram
+	// sendo gravados em português pelo código: a 2 limpa o que entrou depois.
+	if version == 1 {
+		if _, err := db.Exec(schema); err != nil {
+			return fmt.Errorf("criar esquema: %w", err)
+		}
+		if err := renameLeftoverEventKinds(db); err != nil {
+			return err
+		}
+		if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
+			return fmt.Errorf("gravar versão do esquema: %w", err)
 		}
 		return nil
 	}
@@ -52,6 +67,20 @@ func migrate(db *sql.DB) error {
 	}
 	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return fmt.Errorf("gravar versão do esquema: %w", err)
+	}
+	return nil
+}
+
+func renameLeftoverEventKinds(db *sql.DB) error {
+	_, err := db.Exec(`UPDATE events SET kind = CASE kind
+		WHEN 'painel_configurado' THEN 'panel_configured'
+		WHEN 'senha_trocada'      THEN 'password_changed'
+		WHEN 'token_criado'       THEN 'token_created'
+		WHEN 'token_revogado'     THEN 'token_revoked'
+		ELSE kind END
+	WHERE kind IN ('painel_configurado','senha_trocada','token_criado','token_revogado')`)
+	if err != nil {
+		return fmt.Errorf("traduzir tipos de evento: %w", err)
 	}
 	return nil
 }

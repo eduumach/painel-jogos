@@ -1,5 +1,6 @@
 import type { Session } from "../api";
 import { Empty } from "./base";
+import { Avatar } from "./Avatar";
 import { dateTime, relativeDay, duration, timeOf } from "../format";
 
 export function SessionList({
@@ -11,7 +12,13 @@ export function SessionList({
   showServer?: boolean;
   limit?: number;
 }) {
-  if (sessions.length === 0) return <Empty>Nenhuma sessão ainda.</Empty>;
+  if (sessions.length === 0) {
+    return (
+      <Empty hint="Cada entrada e saída de jogador vira uma linha aqui, com o tempo jogado.">
+        Nenhuma sessão ainda.
+      </Empty>
+    );
+  }
 
   const shown = sessions.slice(0, limit);
   const rest = sessions.length - shown.length;
@@ -24,13 +31,18 @@ export function SessionList({
           key={s.id}
           className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5 first:pt-0 last:pb-0"
         >
-          <span className="text-[13px] font-medium text-tinta">
-            {s.player}
+          <span className="flex min-w-0 max-w-[16rem] items-center gap-1.5">
+            <Avatar nick={s.player} size={18} />
+            <span className="truncate text-sm font-medium text-tinta">
+              {s.player}
+            </span>
           </span>
           {showServer && (
-            <span className="text-[12px] text-tenue">{s.server}</span>
+            <span className="min-w-0 max-w-[12rem] truncate text-meta text-tenue">
+              {s.server}
+            </span>
           )}
-          <span className="ml-auto flex items-baseline gap-2.5 text-[12.5px] tabular-nums">
+          <span className="ml-auto flex items-baseline gap-2.5 text-meta tabular-nums">
             <span className="text-fraco">
               {relativeDay(s.joined_at)} {timeOf(s.joined_at)}
               {s.left_at ? ` → ${timeOf(s.left_at)}` : ""}
@@ -57,7 +69,7 @@ export function SessionList({
       ))}
     </ul>
     {rest > 0 && (
-      <p className="pt-3 text-[12px] text-tenue">
+      <p className="pt-3 text-meta text-tenue">
         mais {rest} {rest === 1 ? "sessão" : "sessões"} no histórico
       </p>
     )}

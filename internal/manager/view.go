@@ -19,10 +19,12 @@ type ServerView struct {
 	Template string `json:"template"`
 	Game     string `json:"game"`
 
-	State  string `json:"state"`
-	Action string `json:"action"`
-	Err    string `json:"error,omitempty"`
-	Demo   bool   `json:"demo"`
+	State  string      `json:"state"`
+	Action string      `json:"action"`
+	Phase  string      `json:"phase,omitempty"`
+	Phases []PhaseStep `json:"phases,omitempty"`
+	Err    string      `json:"error,omitempty"`
+	Demo   bool        `json:"demo"`
 
 	Exists           bool     `json:"container_exists"`
 	UptimeSeconds    int64    `json:"uptime_seconds"`
@@ -76,6 +78,7 @@ func (g *Manager) viewOf(s *serverState) ServerView {
 	v := ServerView{
 		ID: c.ID, Name: c.Name, Template: c.Template, Game: game,
 		State: s.state, Action: s.action, Err: firstNonEmpty(s.errMsg, s.crash), Demo: c.Demo.Active,
+		Phase: s.phase, Phases: append([]PhaseStep(nil), s.phases...),
 		Exists: s.exists, MemoryMB: round1(s.memoryMB),
 		Players: s.players, MaxPlayers: s.maxPlayers,
 		AlwaysOn:      c.AlwaysOn,
@@ -218,9 +221,9 @@ func (a target) Wake(player, reason string) {
 }
 
 var refusalReasonPT = map[string]string{
-	games.ReasonNotWhitelisted: "fora da whitelist",
-	games.ReasonEmptyWhitelist: "whitelist vazia",
-	games.ReasonWakeCooldown:   "carência entre acordadas",
+	games.ReasonNotWhitelisted: "não está na lista de quem pode jogar",
+	games.ReasonEmptyWhitelist: "a lista de quem pode jogar está vazia",
+	games.ReasonWakeCooldown:   "o servidor acabou de ser acordado",
 }
 
 func (a target) Refused(player, remoteIP, reason string) {

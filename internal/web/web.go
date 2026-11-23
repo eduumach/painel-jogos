@@ -11,10 +11,13 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"painel-jogos/internal/dockersvc"
 	"painel-jogos/internal/manager"
 	"painel-jogos/internal/mcp"
 	"painel-jogos/internal/model"
@@ -29,6 +32,11 @@ type Server struct {
 	g   *manager.Manager
 	ses *sessionStore
 	mux *http.ServeMux
+
+	hostMu   sync.Mutex
+	host     dockersvc.HostInfo
+	hostAt   time.Time
+	hostOnce bool
 }
 
 func New(g *manager.Manager) (*Server, error) {
@@ -83,6 +91,7 @@ func (s *Server) routes() error {
 	m.HandleFunc("DELETE /api/tokens/{id}", s.requireAdmin(s.deleteToken))
 
 	m.HandleFunc("GET /api/players", s.require(store.ScopeRead, s.getPlayers))
+	m.HandleFunc("GET /api/players/{nick}/avatar", s.require(store.ScopeRead, s.getAvatar))
 	m.HandleFunc("GET /api/events", s.require(store.ScopeRead, s.getEvents))
 	m.HandleFunc("GET /api/system", s.require(store.ScopeRead, s.getSystem))
 	m.HandleFunc("GET /api/stream", s.require(store.ScopeRead, s.getStream))
@@ -190,7 +199,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = s.g.Store().LogEvent("", "painel_configurado", "senha definida de "+r.RemoteAddr)
+	_ = s.g.Store().LogEvent("", "panel_configured", "senha definida de "+r.RemoteAddr)
 	slog.Info("painel configurado: senha definida", "remote", r.RemoteAddr)
 	s.issueCookie(w)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -251,7 +260,7 @@ func (s *Server) postPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = s.g.Store().LogEvent("", "senha_trocada", "trocada de "+r.RemoteAddr)
+	_ = s.g.Store().LogEvent("", "password_changed", "trocada de "+r.RemoteAddr)
 	s.ses.forgetAll()
 	s.issueCookie(w)
 	slog.Info("senha do painel trocada", "remote", r.RemoteAddr)
@@ -260,11 +269,94 @@ func (s *Server) postPassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getTemplates(w http.ResponseWriter, r *http.Request) {
 	min, max := s.g.Options().PortRange()
+	host := s.hostInfo(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"templates":     templates.All(),
+		"templates":     adaptTemplates(templates.All(), min, max, host.MemoryTotalMB),
 		"game_port_min": min,
 		"game_port_max": max,
 	})
+}
+
+// The form has to describe the machine the panel is running on, never the one
+// it was written on: port range from the options, RAM from the daemon.
+func adaptTemplates(ts []templates.Template, portMin, portMax int, ramMB float64) []templates.Template {
+	out := make([]templates.Template, 0, len(ts))
+	for _, t := range ts {
+		fields := make([]templates.Field, 0, len(t.Fields))
+		for _, f := range t.Fields {
+			switch f.Attribute {
+			case "game_port":
+				f.Min, f.Max = portMin, portMax
+				if n, err := strconv.Atoi(f.Default); err != nil || n < portMin || n > portMax {
+					f.Default = strconv.Itoa(portMin)
+				}
+				f.Help = fmt.Sprintf(
+					"Precisa estar na faixa publicada nesta máquina: %d a %d.", portMin, portMax)
+			case "memory":
+				f.Options = memoryOptions(f.Options, ramMB)
+				if len(f.Options) > 0 && !slices.Contains(f.Options, f.Default) {
+					f.Default = f.Options[len(f.Options)-1]
+				}
+				f.Help = memoryHelp(ramMB)
+			}
+			fields = append(fields, f)
+		}
+		t.Fields = fields
+		out = append(out, t)
+	}
+	return out
+}
+
+func memoryOptions(options []string, ramMB float64) []string {
+	if ramMB <= 0 {
+		return options
+	}
+	ceiling := ramMB * 0.7
+	out := make([]string, 0, len(options))
+	for _, o := range options {
+		if mb := memoryToMB(o); mb > 0 && mb > ceiling && len(out) > 0 {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func memoryToMB(v string) float64 {
+	v = strings.TrimSpace(strings.ToUpper(v))
+	if v == "" {
+		return 0
+	}
+	unit := v[len(v)-1]
+	n, err := strconv.ParseFloat(strings.TrimRight(v, "GMK"), 64)
+	if err != nil {
+		return 0
+	}
+	switch unit {
+	case 'G':
+		return n * 1024
+	case 'M':
+		return n
+	case 'K':
+		return n / 1024
+	}
+	return n / (1024 * 1024)
+}
+
+func memoryHelp(ramMB float64) string {
+	tail := "Deixe folga para o sistema e para os outros servidores."
+	if ramMB <= 0 {
+		return tail
+	}
+	head := fmt.Sprintf("Esta máquina oferece %s para containers.", gbText(ramMB))
+	if runtime.GOOS == "windows" {
+		return head + " No Windows esse teto é o da VM do WSL — para mais, ajuste o .wslconfig. " + tail
+	}
+	return head + " " + tail
+}
+
+func gbText(mb float64) string {
+	return strings.Replace(fmt.Sprintf("%.1f GB", mb/1024), ".", ",", 1)
 }
 
 type createRequest struct {
@@ -564,58 +656,53 @@ func (s *Server) getSystem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) systemInfo(ctx context.Context) map[string]any {
-	totalMB, availMB := hostMemory()
+	host := s.hostInfo(ctx)
 	up, players := 0, 0
+	usedMB := 0.0
 	for _, v := range s.g.View() {
 		if v.State == manager.Running {
 			up++
 		}
 		players += len(v.Players)
+		usedMB += v.MemoryMB
 	}
 	dockerVersion, _ := s.g.Docker().Version(ctx)
 	opts := s.g.Options()
 	min, max := opts.PortRange()
 	return map[string]any{
-		"host_ram_total_mb":     totalMB,
-		"host_ram_free_mb":      availMB,
-		"servers_total":         len(s.g.IDs()),
-		"servers_running":       up,
-		"players_online":        players,
-		"controller_rss_mb":     selfRSSMB(),
-		"controller_goroutines": runtime.NumGoroutine(),
-		"docker_version":        dockerVersion,
-		"panel_port":            opts.Port(),
-		"data_dir":              opts.Data(),
-		"docker_network":        opts.Network(),
-		"game_port_min":         min,
-		"game_port_max":         max,
-		"system":                runtime.GOOS + "/" + runtime.GOARCH,
-		"version":               Version,
+		"containers_ram_total_mb": host.MemoryTotalMB,
+		"containers_ram_used_mb":  usedMB,
+		"containers_cpus":         host.CPUs,
+		"servers_total":           len(s.g.IDs()),
+		"servers_running":         up,
+		"players_online":          players,
+		"controller_rss_mb":       selfRSSMB(),
+		"controller_goroutines":   runtime.NumGoroutine(),
+		"docker_version":          dockerVersion,
+		"panel_port":              opts.Port(),
+		"data_dir":                opts.Data(),
+		"docker_network":          opts.Network(),
+		"game_port_min":           min,
+		"game_port_max":           max,
+		"system":                  runtime.GOOS + "/" + runtime.GOARCH,
+		"version":                 Version,
 	}
 }
 
-func hostMemory() (totalMB, availMB float64) {
-	b, err := os.ReadFile("/proc/meminfo")
+// The daemon answers the same on Linux and on Windows, where it reports the
+// WSL VM's memory: the real ceiling for a game container there.
+func (s *Server) hostInfo(ctx context.Context) dockersvc.HostInfo {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	if s.hostOnce && time.Since(s.hostAt) < 5*time.Minute {
+		return s.host
+	}
+	info, err := s.g.Docker().Info(ctx)
 	if err != nil {
-		return 0, 0
+		return s.host
 	}
-	for _, line := range strings.Split(string(b), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		v, err := strconv.ParseFloat(fields[1], 64)
-		if err != nil {
-			continue
-		}
-		switch fields[0] {
-		case "MemTotal:":
-			totalMB = v / 1024
-		case "MemAvailable:":
-			availMB = v / 1024
-		}
-	}
-	return
+	s.host, s.hostAt, s.hostOnce = info, time.Now(), true
+	return s.host
 }
 
 func selfRSSMB() float64 {

@@ -66,7 +66,9 @@ type serverState struct {
 	errMsg     string
 	// crash survives the state refresh: a server that died while preparing
 	// mods must keep saying so until someone starts it again.
-	crash string
+	crash  string
+	phase  string
+	phases []PhaseStep
 }
 
 type Manager struct {
@@ -380,6 +382,9 @@ func (g *Manager) refreshState(ctx context.Context, s *serverState) {
 		if action == "starting" || action == "preparing" {
 			s.state = Starting
 		}
+		if s.state == Stopped {
+			s.phase, s.phases = "", nil
+		}
 		s.ip = ""
 		s.players = nil
 		s.memoryMB = 0
@@ -404,6 +409,10 @@ func (g *Manager) refreshState(ctx context.Context, s *serverState) {
 			s.mu.Lock()
 			s.state = Running
 			s.crash = ""
+			if s.phase != "" && s.phase != PhaseReady {
+				s.phase = PhaseReady
+				s.phases = append(s.phases, PhaseStep{Phase: PhaseReady, At: time.Now().Unix()})
+			}
 			s.mu.Unlock()
 			_ = g.st.LogEvent(cfg.ID, "ready", "servidor aceitando jogadores")
 			slog.Info("servidor pronto", "server", cfg.ID)
@@ -564,6 +573,7 @@ func (g *Manager) followOnce(ctx context.Context, s *serverState) error {
 	id := s.cfg.ID
 	sc := newScanner(r)
 	for sc.Scan() {
+		g.notePhase(s, sc.Text())
 		player, joined, ok := s.drv.ParseLog(sc.Text())
 		if !ok {
 			continue

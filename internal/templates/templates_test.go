@@ -156,3 +156,24 @@ func TestApplyDoesNotCopyTemplateEnv(t *testing.T) {
 		t.Errorf("spec incompleta: %v", spec.Env)
 	}
 }
+
+func TestNoMachineSpecificText(t *testing.T) {
+	banned := []string{"dragon", "jellyfin", "compose.yml", "/home/", "tailscale", "dudu"}
+	for _, tpl := range All() {
+		fields := []string{tpl.Name, tpl.Description}
+		for _, f := range tpl.Fields {
+			fields = append(fields, f.Label, f.Help, f.Default)
+		}
+		for _, v := range tpl.Env {
+			fields = append(fields, v)
+		}
+		for _, text := range fields {
+			low := strings.ToLower(text)
+			for _, bad := range banned {
+				if strings.Contains(low, bad) {
+					t.Errorf("template %s fala da máquina de alguém (%q): %q", tpl.ID, bad, text)
+				}
+			}
+		}
+	}
+}

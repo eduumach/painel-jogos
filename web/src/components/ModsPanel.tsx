@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  Download,
-  Link as LinkIcon,
-  Package,
-  Plus,
-  RefreshCw,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { Download, LinkIcon, Package, Plus, RefreshCw, Search, Trash2 } from "../icons";
 import {
   api,
   type Mod,
@@ -15,7 +7,17 @@ import {
   type ModSetup,
   type Server,
 } from "../api";
-import { Button, Card, Label, Notice, TextField, Toggle } from "./base";
+import {
+  Button,
+  Card,
+  Label,
+  Notice,
+  Progress,
+  Skeleton,
+  TextField,
+  Toggle,
+} from "./base";
+import { duration } from "../format";
 
 function sideBadge(clientSide: string, serverSide: string) {
   const client = clientSide !== "unsupported";
@@ -29,7 +31,7 @@ function sideBadge(clientSide: string, serverSide: string) {
 function Side({ client, server }: { client: string; server: string }) {
   const b = sideBadge(client, server);
   return (
-    <span className="rounded-md border border-borda px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-tenue uppercase">
+    <span className="rounded-md border border-borda px-1.5 py-0.5 text-micro font-medium tracking-wide text-tenue uppercase">
       {b.text}
     </span>
   );
@@ -50,6 +52,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [applyingState, setApplying] = useState(false);
+  const [applyStartedAt, setApplyStartedAt] = useState(0);
   const [pack, setPack] = useState("");
   const [shareLink, setShareLink] = useState("");
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
@@ -116,6 +119,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
 
   async function apply() {
     setApplying(true);
+    setApplyStartedAt(Date.now());
     setError("");
     try {
       await api.applyMods(s.id);
@@ -127,25 +131,43 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
     }
   }
 
-  if (!setup) return <Card className="p-5">carregando…</Card>;
+  const applying = s.action !== "" || applyingState;
+
+  useEffect(() => {
+    if (!applying) setApplyStartedAt(0);
+  }, [applying]);
+
+  if (!setup) {
+    return (
+      <Card className="p-5">
+        <div aria-busy="true" aria-label="carregando" className="space-y-3">
+          <Skeleton className="h-2.5 w-32" />
+          <Skeleton className="h-3 w-3/4" />
+          <Skeleton className="h-3 w-1/2" />
+        </div>
+      </Card>
+    );
+  }
 
   if (!setup.supports_mods) {
     return (
       <Card className="p-5">
-        <Label>mods</Label>
-        <p className="mt-2 text-[13px] leading-relaxed text-fraco">
+        <Label as="h2">mods</Label>
+        <p className="mt-2 max-w-[68ch] text-sm leading-relaxed text-fraco">
           Este servidor é <strong>{setup.server_type}</strong>, que não aceita
           mod. Para usar mods, mude o tipo do servidor para{" "}
           <strong>FABRIC</strong>, <strong>FORGE</strong> ou{" "}
           <strong>NEOFORGE</strong> (ou <strong>PAPER</strong>, para plugins) nas
-          variáveis do jogo, e recrie o container.
+          variáveis do jogo, e recrie o servidor.
         </p>
       </Card>
     );
   }
 
   const stopped = s.state === "stopped";
-  const applying = s.action !== "" || applyingState;
+  const elapsed = applyStartedAt
+    ? duration((Date.now() - applyStartedAt) / 1000)
+    : "";
   const isPlugin = setup.loader.project_type === "plugin";
   const installed = new Set(mods.map((m) => m.slug));
   const clientMods = mods.filter(
@@ -153,12 +175,14 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
   );
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       {s.error && (
         <Card className="border-alerta/40 p-5">
-          <Label>a última aplicação não deu certo</Label>
-          <p className="mt-2 text-[13px] leading-relaxed text-alerta">{s.error}</p>
-          <p className="mt-2 text-[12.5px] text-fraco">
+          <Label as="h2">a última aplicação não deu certo</Label>
+          <p className="mt-2 max-w-[68ch] text-sm leading-relaxed text-alerta">
+            {s.error}
+          </p>
+          <p className="mt-2 text-meta text-fraco">
             O servidor está parado. Corrija e aplique de novo — nenhum mod foi
             instalado nesta tentativa.
           </p>
@@ -166,11 +190,12 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
       )}
 
       <Card className="p-5">
-        <Label>como este servidor carrega mods</Label>
-        <p className="mt-2 text-[13px] leading-relaxed text-fraco">
-          Loader <strong>{setup.loader.label}</strong>, Minecraft{" "}
-          <strong>{setup.game_version || "não definida"}</strong>. A busca é no
-          Modrinth e já vem filtrada por esses dois.
+        <Label as="h2">como este servidor carrega mods</Label>
+        <p className="mt-2 max-w-[68ch] text-sm leading-relaxed text-fraco">
+          Este servidor usa o loader <strong>{setup.loader.label}</strong> —
+          o programa que carrega os mods — na versão{" "}
+          <strong>{setup.game_version || "não definida"}</strong> do Minecraft.
+          A busca já vem filtrada por esses dois.
         </p>
         {isPlugin ? (
           <div className="mt-3">
@@ -193,7 +218,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
 
       <Card className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Label>
+          <Label as="h2">
             {isPlugin ? "plugins deste servidor" : "mods deste servidor"} (
             {mods.length})
           </Label>
@@ -233,23 +258,38 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
           </div>
         </div>
 
+        {applying && (
+          <div className="mt-4">
+            <Progress
+              label={[
+                elapsed,
+                s.action === "starting"
+                  ? "subindo e baixando os mods"
+                  : "montando o servidor de novo",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            />
+          </div>
+        )}
+
         {shareLink && (
           <div className="mt-4 rounded-lg border border-borda bg-elevada p-3">
-            <p className="text-[12px] font-medium text-tinta">
+            <p className="text-meta font-medium text-tinta">
               Link de download — quem abrir baixa o pack sem conta no painel:
             </p>
             <div className="mt-2 flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate font-mono text-[12px] text-fraco">
+              <code className="min-w-0 flex-1 truncate font-mono text-meta text-fraco">
                 {shareLink}
               </code>
               <Button
-                className="h-7 px-2 text-[12px]"
+                size="sm"
                 onClick={() => navigator.clipboard?.writeText(shareLink)}
               >
                 copiar
               </Button>
             </div>
-            <p className="mt-2 text-[12px] text-tenue">
+            <p className="mt-2 text-meta text-tenue">
               É um token separado, só serve para baixar este pack, e dá para
               revogar em Configurações.
             </p>
@@ -257,7 +297,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
         )}
 
         {mods.length === 0 ? (
-          <p className="mt-3 text-[13px] text-tenue">
+          <p className="mt-3 text-sm text-tenue">
             Nenhum mod ainda. Procure abaixo e vá acrescentando.
           </p>
         ) : (
@@ -267,16 +307,18 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
                 key={m.slug}
                 className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
               >
-                <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
-                    {m.title}
+                <div className="min-w-0 flex-1 basis-[14rem]">
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    <span className="min-w-0 truncate">{m.title}</span>
                     <Side client={m.client_side} server={m.server_side} />
                   </p>
-                  <p className="truncate text-[12.5px] text-tenue">{m.summary}</p>
+                  <p className="truncate text-meta text-tenue" title={m.summary}>
+                    {m.summary}
+                  </p>
                 </div>
                 <Button
+                  size="sm"
                   icon={<Trash2 size={13} strokeWidth={1.9} />}
-                  className="h-7 px-2 text-[12px]"
                   loading={busy === m.slug}
                   onClick={() => remove(m.slug)}
                 >
@@ -305,9 +347,9 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
           />
         </div>
 
-        <p className="mt-4 text-[12px] text-tenue">
-          Aplicar reescreve a lista no container e{" "}
-          <strong>recria o container</strong>: o mundo e o histórico continuam
+        <p className="mt-4 text-meta text-tenue">
+          Aplicar reescreve a lista do servidor e{" "}
+          <strong>monta o servidor de novo</strong>: o mundo e o histórico continuam
           onde estão.{" "}
           {stopped ? (
             <strong>
@@ -321,7 +363,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
       </Card>
 
       <Card className="p-5">
-        <Label>procurar mod</Label>
+        <Label as="h2">procurar mod</Label>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {(["modrinth", "curseforge"] as const).map((src) => (
             <button
@@ -332,7 +374,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
                 setHits(null);
               }}
               className={[
-                "rounded-lg border px-2.5 py-1 text-[12.5px] transition-colors",
+                "rounded-lg border px-2.5 py-1 text-meta transition-colors",
                 source === src
                   ? "border-tinta bg-realce font-medium text-tinta"
                   : "border-borda text-fraco hover:bg-realce",
@@ -342,7 +384,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
             </button>
           ))}
           {source === "curseforge" && !cfReady && (
-            <span className="text-[12px] text-espera">
+            <span className="text-meta text-espera">
               falta a chave de API — ponha a sua em Configurações
             </span>
           )}
@@ -372,7 +414,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
         )}
 
         {hits && hits.length === 0 && (
-          <p className="mt-3 text-[13px] text-tenue">
+          <p className="mt-3 text-sm text-tenue">
             Nada encontrado para {setup.loader.label} {setup.game_version}.
           </p>
         )}
@@ -385,31 +427,31 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
                 className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="flex flex-wrap items-center gap-2 text-[13px] font-medium">
-                    {h.title}
+                  <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    <span className="min-w-0 truncate">{h.title}</span>
                     {source === "modrinth" ? (
                       <Side client={h.client_side} server={h.server_side} />
                     ) : (
-                      <span className="rounded-md border border-borda px-1.5 py-0.5 text-[10.5px] font-medium tracking-wide text-tenue uppercase">
+                      <span className="rounded-md border border-borda px-1.5 py-0.5 text-micro font-medium tracking-wide text-tenue uppercase">
                         curseforge
                       </span>
                     )}
-                    <span className="text-[11.5px] font-normal text-tenue">
+                    <span className="text-micro font-normal text-tenue">
                       {formatDownloads(h.downloads)} downloads
                     </span>
                   </p>
-                  <p className="mt-0.5 text-[12.5px] leading-relaxed text-fraco">
+                  <p className="mt-0.5 line-clamp-2 max-w-[70ch] text-meta leading-relaxed text-fraco">
                     {h.description}
                   </p>
                   {source === "modrinth" && h.server_side === "unsupported" && (
-                    <p className="mt-1 text-[12px] text-espera">
+                    <p className="mt-1 text-meta text-espera">
                       Este é só de cliente — não faz nada instalado no servidor.
                     </p>
                   )}
                 </div>
                 <Button
+                  size="sm"
                   icon={<Plus size={14} strokeWidth={2} />}
-                  className="h-7 px-2 text-[12px]"
                   loading={busy === h.slug}
                   disabled={installed.has(h.slug)}
                   onClick={() => add(h.slug)}
@@ -423,8 +465,8 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
       </Card>
 
       <Card className="p-5">
-        <Label>ou um modpack inteiro</Label>
-        <p className="mt-2 text-[12.5px] leading-relaxed text-fraco">
+        <Label as="h2">ou um modpack inteiro</Label>
+        <p className="mt-2 max-w-[68ch] text-meta leading-relaxed text-fraco">
           Em vez de escolher mod por mod, dá para apontar um modpack do
           Modrinth. Isso troca o tipo do servidor para{" "}
           <code className="font-mono">MODRINTH</code> e ignora a lista acima.
@@ -456,9 +498,9 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
           </Button>
         </div>
         {setup.modpack && (
-          <p className="mt-2 text-[12.5px] text-fraco">
+          <p className="mt-2 text-meta text-fraco">
             Usando o modpack <strong>{setup.modpack}</strong>. Aplique para
-            recriar o container.
+            recriar o servidor.
           </p>
         )}
       </Card>
