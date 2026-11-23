@@ -149,12 +149,50 @@ func (g *Manager) beginAction(id string) (*serverState, error) {
 	return s, nil
 }
 
-func (g *Manager) CreateServer(ctx context.Context, templateID, id string, answers map[string]string) (model.Server, error) {
+// PortTakenError says which server already holds the port, so the screen can
+// name it instead of a bare "port in use".
+type PortTakenError struct {
+	Port       int
+	ServerID   string
+	ServerName string
+}
+
+func (e *PortTakenError) Error() string {
+	return fmt.Sprintf("a porta %d já é do servidor %q (id %s) — escolha outra porta, ou mude a porta daquele servidor primeiro",
+		e.Port, e.ServerName, e.ServerID)
+}
+
+// DataDirExistsError is returned when the data directory already has content,
+// which usually means the world of a server that was removed from the panel.
+// Creating on top of it has to be an explicit choice: the panel never deletes
+// a world on its own.
+type DataDirExistsError struct {
+	Dir   string
+	Items int
+}
+
+func (e *DataDirExistsError) Error() string {
+	return fmt.Sprintf("a pasta de dados %s já existe e tem %d item(ns) dentro — provavelmente é o mundo de um servidor que foi removido do painel. Para usar esse mundo, marque \"reaproveitar a pasta\"; para começar do zero, escolha outro nome. O painel nunca apaga mundo sozinho.",
+		e.Dir, e.Items)
+}
+
+func dirItemCount(dir string) (int, error) {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return len(entries), nil
+}
+
+func (g *Manager) CreateServer(ctx context.Context, templateID, id string, answers map[string]string, reuseDataDir bool) (model.Server, error) {
 	var zero model.Server
 
 	tpl, ok := templates.Find(templateID)
 	if !ok {
-		return zero, fmt.Errorf("template %q não exists", templateID)
+		return zero, fmt.Errorf("template %q não existe", templateID)
 	}
 	if games.Find(tpl.Engine) == nil {
 		return zero, fmt.Errorf("o template %q pede o motor %q, que ainda não está implementado", tpl.ID, tpl.Engine)
@@ -168,43 +206,74 @@ func (g *Manager) CreateServer(ctx context.Context, templateID, id string, answe
 	if g.find(id) != nil {
 		return zero, fmt.Errorf("já existe um servidor com o id %q", id)
 	}
+	if _, exists, err := g.st.Server(id); err != nil {
+		return zero, err
+	} else if exists {
+		return zero, fmt.Errorf("já existe um servidor com o id %q", id)
+	}
 
-	servers, err := tpl.Apply(id, answers, g.op.ServersDir())
+	srv, err := tpl.Apply(id, answers, g.op.ServersDir())
 	if err != nil {
 		return zero, err
 	}
-	servers.RconPassword = randomPassword()
-	if err := servers.Validate(); err != nil {
+	srv.RconPassword = randomPassword()
+	if err := srv.Validate(); err != nil {
 		return zero, err
 	}
-	if len(servers.Whitelist) == 0 {
+	if len(srv.Whitelist) == 0 {
 		return zero, fmt.Errorf("a whitelist não pode ficar vazia: é ela que decide quem acorda e quem entra no servidor")
 	}
-	if servers.GamePort != 0 {
-		if outro, err := g.st.PortInUse(servers.GamePort, servers.ID); err != nil {
+	if srv.GamePort != 0 {
+		other, err := g.st.PortInUse(srv.GamePort, srv.ID)
+		if err != nil {
 			return zero, err
-		} else if outro != "" {
-			return zero, fmt.Errorf("a porta %d já é do servidor %q", servers.GamePort, outro)
+		}
+		if other != "" {
+			return zero, &PortTakenError{Port: srv.GamePort, ServerID: other, ServerName: g.nameOf(other)}
 		}
 	}
 
-	if err := os.MkdirAll(servers.DataDir, 0o755); err != nil {
-		return zero, fmt.Errorf("criar pasta de dados %s: %w", servers.DataDir, err)
+	items, err := dirItemCount(srv.DataDir)
+	if err != nil {
+		return zero, fmt.Errorf("ler a pasta de dados %s: %w", srv.DataDir, err)
 	}
-	if err := g.st.CreateServer(servers); err != nil {
+	if items > 0 && !reuseDataDir {
+		return zero, &DataDirExistsError{Dir: srv.DataDir, Items: items}
+	}
+	if err := os.MkdirAll(srv.DataDir, 0o755); err != nil {
+		return zero, fmt.Errorf("criar pasta de dados %s: %w", srv.DataDir, err)
+	}
+	if err := g.st.CreateServer(srv); err != nil {
 		return zero, err
 	}
-	if err := g.register(servers); err != nil {
+	if err := g.register(srv); err != nil {
 		return zero, err
 	}
-	s := g.find(servers.ID)
+	s := g.find(srv.ID)
 	g.openPort(s)
 	g.startLogWatcher(g.ctx, s)
 
-	_ = g.st.LogEvent(servers.ID, "created", fmt.Sprintf("do template %q, pasta %s", tpl.ID, servers.DataDir))
-	slog.Info("servidor criado", "server", servers.ID, "template", tpl.ID, "dir", servers.DataDir)
+	detail := fmt.Sprintf("do template %q, pasta %s", tpl.ID, srv.DataDir)
+	if items > 0 {
+		detail += fmt.Sprintf(" (reaproveitando %d item(ns) que já estavam lá)", items)
+	}
+	_ = g.st.LogEvent(srv.ID, "created", detail)
+	slog.Info("servidor criado", "server", srv.ID, "template", tpl.ID, "dir", srv.DataDir, "reused_dir", items > 0)
 	g.notify()
-	return servers, nil
+	return srv, nil
+}
+
+// nameOf is the display name of a registered server, falling back to the id.
+func (g *Manager) nameOf(id string) string {
+	if s := g.find(id); s != nil {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return s.cfg.Name
+	}
+	if srv, exists, err := g.st.Server(id); err == nil && exists {
+		return srv.Name
+	}
+	return id
 }
 
 // RemoveServer drops the record and the container. It never deletes the data
@@ -283,10 +352,12 @@ func (g *Manager) EditServer(ctx context.Context, id string, mutate func(*model.
 	s.mu.Unlock()
 
 	if updated.GamePort != before.GamePort && updated.GamePort != 0 {
-		if outro, err := g.st.PortInUse(updated.GamePort, id); err != nil {
+		other, err := g.st.PortInUse(updated.GamePort, id)
+		if err != nil {
 			return before, false, err
-		} else if outro != "" {
-			return before, false, fmt.Errorf("a porta %d já é do servidor %q", updated.GamePort, outro)
+		}
+		if other != "" {
+			return before, false, &PortTakenError{Port: updated.GamePort, ServerID: other, ServerName: g.nameOf(other)}
 		}
 	}
 	if err := g.st.SaveServer(updated); err != nil {

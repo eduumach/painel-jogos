@@ -120,9 +120,17 @@ export interface Me {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code: string;
+  body: Record<string, unknown>;
+  constructor(
+    status: number,
+    message: string,
+    body: Record<string, unknown> = {},
+  ) {
     super(message);
     this.status = status;
+    this.code = typeof body.code === "string" ? body.code : "";
+    this.body = body;
   }
 }
 
@@ -139,8 +147,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     bodyOf = { error: text.slice(0, 200) };
   }
   if (!r.ok) {
-    const error = (bodyOf as { error?: string })?.error ?? `HTTP ${r.status}`;
-    throw new ApiError(r.status, error);
+    const corpo = (bodyOf ?? {}) as Record<string, unknown>;
+    const error = (corpo.error as string) ?? `HTTP ${r.status}`;
+    throw new ApiError(r.status, error, corpo);
   }
   return bodyOf as T;
 }
@@ -169,10 +178,15 @@ export const api = {
       "/api/templates",
     ),
 
-  createServer: (template: string, id: string, answers: Record<string, string>) =>
+  createServer: (
+    template: string,
+    id: string,
+    answers: Record<string, string>,
+    reuseDataDir = false,
+  ) =>
     request<Server>("/api/servers", {
       method: "POST",
-      ...bodyOf({ template, id, answers }),
+      ...bodyOf({ template, id, answers, reuse_data_dir: reuseDataDir }),
     }),
 
   servers: () => request<Server[]>("/api/servers"),

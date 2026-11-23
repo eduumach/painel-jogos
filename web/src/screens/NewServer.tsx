@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Check, ChevronRight } from "lucide-react";
-import { api, type TemplateField, type Template } from "../api";
+import { ApiError, api, type TemplateField, type Template } from "../api";
 import {
   Notice,
   Button,
@@ -20,6 +20,8 @@ export function NewServer() {
   const [chosen, setChosen] = useState<Template | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [existingDir, setExistingDir] = useState("");
+  const [reuseDir, setReuseDir] = useState(false);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -35,12 +37,16 @@ export function NewServer() {
   function choose(t: Template) {
     setChosen(t);
     setError("");
+    setExistingDir("");
+    setReuseDir(false);
     const iniciais: Record<string, string> = {};
     for (const c of t.fields) iniciais[c.key] = c.default ?? "";
     setValues(iniciais);
   }
 
-  const suggestedId = useMemo(() => slugify(values["nome"] ?? ""), [values]);
+  const nameValue = chosen ? valueByAttribute(chosen, values, "name") : "";
+  const portValue = chosen ? valueByAttribute(chosen, values, "game_port") : "";
+  const suggestedId = useMemo(() => slugify(nameValue), [nameValue]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -48,9 +54,12 @@ export function NewServer() {
     setCreating(true);
     setError("");
     try {
-      const s = await api.createServer(chosen.id, suggestedId, values);
+      const s = await api.createServer(chosen.id, suggestedId, values, reuseDir);
       navigate(`/server/${s.id}`);
     } catch (err) {
+      if (err instanceof ApiError && err.code === "data_dir_exists") {
+        setExistingDir(String(err.body.data_dir ?? ""));
+      }
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setCreating(false);
@@ -154,12 +163,11 @@ export function NewServer() {
               </span>
             </Row>
           </dl>
-          {Number(values["port"]) > 0 &&
-            (Number(values["port"]) < range[0] ||
-              Number(values["port"]) > range[1]) && (
+          {Number(portValue) > 0 &&
+            (Number(portValue) < range[0] || Number(portValue) > range[1]) && (
               <div className="mt-4">
                 <Notice tone="warning">
-                  A porta {values["port"]} não está publicada no host (a faixa
+                  A porta {portValue} não está publicada no host (a faixa
                   é {range[0]}–{range[1]}). O servidor vai subir, mas ninguém de
                   fora da máquina consegue entrar até a porta ser publicada no
                   compose.yml.
@@ -170,6 +178,26 @@ export function NewServer() {
 
         {error && <Notice tone="warning">{error}</Notice>}
 
+        {existingDir && (
+          <Card className="p-5">
+            <Label>a pasta já existe</Label>
+            <p className="mt-2 text-[12.5px] leading-relaxed text-fraco">
+              Tem um mundo em <code className="font-mono">{existingDir}</code>.
+              O painel não apaga mundo sozinho: ou você reaproveita o que está
+              lá, ou escolhe outro nome para o servidor.
+            </p>
+            <label className="mt-3 flex items-center gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                checked={reuseDir}
+                onChange={(e) => setReuseDir(e.target.checked)}
+                className="accent-current"
+              />
+              reaproveitar a pasta e o mundo que já estão lá
+            </label>
+          </Card>
+        )}
+
         <div className="flex flex-wrap gap-2">
           <Button
             type="submit"
@@ -178,7 +206,7 @@ export function NewServer() {
             loading={creating}
             disabled={!suggestedId}
           >
-            Criar server
+            Criar servidor
           </Button>
           <Button type="button" onClick={() => setChosen(null)}>
             Cancelar
@@ -254,7 +282,18 @@ function TemplateFieldInput({
   );
 }
 
-function slugify(name: string): string {
+// Lê um campo pelo atributo que o template declara, não pelo nome da chave:
+// a tela não pode saber que a chave do nome se chama "name".
+export function valueByAttribute(
+  t: Pick<Template, "fields">,
+  values: Record<string, string>,
+  attribute: string,
+): string {
+  const field = t.fields.find((f) => f.attribute === attribute);
+  return (field ? values[field.key] : undefined) ?? "";
+}
+
+export function slugify(name: string): string {
   return name
     .toLowerCase()
     .normalize("NFD")

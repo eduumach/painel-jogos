@@ -89,9 +89,17 @@ func (s *Server) frontendFiles() (fs.FS, error) {
 	return fs.Sub(dist, "dist")
 }
 
+// spa is the catch-all, so anything under /api/ that reached it is a route
+// that does not exist. It has to answer JSON: a typo in the frontend must not
+// come back as HTML where JSON is expected.
 func spa(files fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isAPIPath(r.URL.Path) {
+			writeError(w, http.StatusNotFound,
+				"rota de API inexistente: "+r.Method+" "+r.URL.Path)
+			return
+		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		if path == "" {
 			path = "index.html"
@@ -116,6 +124,10 @@ func spa(files fs.FS) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Write(b)
 	})
+}
+
+func isAPIPath(p string) bool {
+	return p == "/api" || strings.HasPrefix(p, "/api/")
 }
 
 type passwordRequest struct {
@@ -240,9 +252,10 @@ func (s *Server) getTemplates(w http.ResponseWriter, r *http.Request) {
 }
 
 type createRequest struct {
-	Template  string            `json:"template"`
-	ID        string            `json:"id"`
-	Respostas map[string]string `json:"answers"`
+	Template     string            `json:"template"`
+	ID           string            `json:"id"`
+	Answers      map[string]string `json:"answers"`
+	ReuseDataDir bool              `json:"reuse_data_dir"`
 }
 
 func (s *Server) postCreateServer(w http.ResponseWriter, r *http.Request) {
@@ -251,13 +264,40 @@ func (s *Server) postCreateServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "corpo inválido")
 		return
 	}
-	srv, err := s.g.CreateServer(r.Context(), p.Template, p.ID, p.Respostas)
+	srv, err := s.g.CreateServer(r.Context(), p.Template, p.ID, p.Answers, p.ReuseDataDir)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeCreateError(w, err)
 		return
 	}
 	v, _ := s.g.ViewOf(srv.ID)
 	writeJSON(w, http.StatusCreated, v)
+}
+
+// writeCreateError gives the screen a code it can act on: an existing data
+// directory becomes an offer to reuse it, never a silent overwrite.
+func writeCreateError(w http.ResponseWriter, err error) {
+	var dirErr *manager.DataDirExistsError
+	if errors.As(err, &dirErr) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":    err.Error(),
+			"code":     "data_dir_exists",
+			"data_dir": dirErr.Dir,
+			"items":    dirErr.Items,
+		})
+		return
+	}
+	var portErr *manager.PortTakenError
+	if errors.As(err, &portErr) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":       err.Error(),
+			"code":        "port_taken",
+			"port":        portErr.Port,
+			"server_id":   portErr.ServerID,
+			"server_name": portErr.ServerName,
+		})
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
 }
 
 func (s *Server) getServers(w http.ResponseWriter, r *http.Request) {

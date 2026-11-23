@@ -536,3 +536,124 @@ O projeto agora abre mão da convenção de doc comment do Go (aquele
 `// Foo faz ...` em cada símbolo exportado, que alimenta o `go doc`). Foi
 consequência direta da regra "sem comentários", e deliberada — se ele quiser
 os doc comments de volta nos símbolos exportados, é só dizer.
+
+---
+
+## 11. Acertos depois da revisão (23/11)
+
+### Rota de API desconhecida devolvia a SPA
+
+`GET /api/servidores` (a rota velha), `/api/xpto` e até um método errado numa
+rota existente respondiam **200 text/html** com o `index.html`. Um erro de
+digitação no frontend viraria HTML chegando onde se espera JSON.
+
+Agora qualquer coisa sob `/api/` que não exista responde **404 em JSON**; o
+resto do caminho continua caindo no index da SPA, e os assets continuam
+servidos com cache longo. Tem teste (`internal/web/spa_test.go`).
+
+```
+GET  /api/servidores        -> 404 application/json   {"error":"rota de API inexistente: GET /api/servidores"}
+GET  /api/xpto              -> 404 application/json
+GET  /api  e  /api/         -> 404 application/json
+DELETE/PUT/PATCH /api/servers -> 404 application/json
+GET  /  /players  /settings -> 200 text/html   (SPA, como antes)
+GET  /apiary                -> 200 text/html   (não é rota de API)
+```
+
+> Essa correção expôs um segundo bug que estava escondido: o *healthcheck* do
+> `compose.yml` ainda apontava para `/api/eu`, a rota antiga. Ele passava só
+> porque recebia o HTML da SPA com 200. Apontado para `/api/me`.
+
+### Comentário longo de desenho saiu do código
+
+O bloco de 20 linhas do `minecraft_wake.go` explicando por que não usamos o
+lazymc virou [`docs/DECISOES.md`](DECISOES.md), com mais espaço do que tinha
+no código. No lugar ficou uma linha apontando para lá. Era o único bloco com
+mais de 5 linhas; o resto são *porquês* de uma ou duas linhas, que continuam
+ao lado do código que explicam. Total no Go: de 77 para 63 linhas.
+
+Doc comment de símbolo exportado continua fora, como combinado.
+
+### O bug que travou o Edu: o formulário não enxergava o nome
+
+**Causa:** a renomeação para inglês passou por fora das chaves em string. O
+template passou a declarar o campo como `name`, mas a tela ainda lia
+`values["nome"]` — que nunca existe. Resultado: o id derivado saía vazio, o
+bloco "como vai ficar" dizia *preencha o nome* e o botão **Criar servidor**
+ficava desabilitado para sempre. Não era porta ocupada; o Edu interpretou
+assim porque aconteceu logo depois de remover um servidor.
+
+**Correção:** a tela não adivinha mais o nome da chave. Ela lê o campo pelo
+**atributo que o template declara** (`attribute = "name"`, `"game_port"`),
+então um template que chame a chave de outro jeito continua funcionando.
+
+Varri todos os formulários atrás do mesmo erro: whitelist, configurações do
+servidor, troca de senha, login e tokens estão todos ligados certo (`value` +
+`onChange` em todos os controles, nenhum `defaultValue`). O único quebrado era
+o do nome.
+
+**Prova:** `make test-ui` dirige o painel num Chromium headless e faz o ciclo
+inteiro pela tela — escolher o template, digitar, ver o botão habilitar,
+criar, remover e criar outro na mesma porta:
+
+```
+[1] criar um servidor pela tela
+  ok   escolheu o template do Minecraft
+  ok   preencheu "nome do servidor" com "Teste UI Um"
+  ok   o bloco "como vai ficar" enxergou o nome digitado
+  ok   o botão Criar servidor ficou habilitado
+  ok   foi para a tela do servidor (/server/teste-ui-um)
+[2] remover pela tela
+  ok   a tela avisa onde a pasta de dados vai ficar
+  ok   o servidor saiu da lista
+[3] criar outro na MESMA porta, logo depois
+  ok   o segundo servidor foi criado
+  ok   ficou na porta 25570
+TUDO OK
+```
+
+### Porta ocupada agora diz de quem é
+
+A recusa legítima passou a nomear o servidor, não só a porta:
+
+> a porta 25566 já é do servidor "Servidor da Galera" (id servidor-da-galera)
+> — escolha outra porta, ou mude a porta daquele servidor primeiro
+
+### Pasta de dados que já existe
+
+Antes o painel criava por cima em silêncio. Agora, se a pasta existir **e
+tiver conteúdo** (o caso de um mundo de servidor removido), a criação para e
+diz:
+
+> a pasta de dados /home/edu/hd/jogos/painel/servidores/mc-teste já existe e
+> tem 12 item(ns) dentro — provavelmente é o mundo de um servidor que foi
+> removido do painel. Para usar esse mundo, marque "reaproveitar a pasta";
+> para começar do zero, escolha outro nome. O painel nunca apaga mundo
+> sozinho.
+
+A tela mostra isso com uma caixinha **"reaproveitar a pasta e o mundo que já
+estão lá"**. Pasta vazia não atrapalha. E na remoção, a confirmação agora diz
+o caminho exato que vai ficar.
+
+### Pastas órfãs
+
+Apaguei só as **vazias** que eu mesmo tinha deixado (`minecraft-de-teste`,
+`teste-ui-um`, `teste-ui-dois`) e a pasta de teste antiga `teste/`. Os mundos
+com conteúdo — `mc-teste` (119M) e o `singularcafe61` que o Edu criou — não
+foram tocados.
+
+### Uma inconsistência que deixei de propósito
+
+A pasta onde os mundos moram ainda se chama `servidores/`, em português. É
+valor em string, não identificador, e renomear para `servers/` agora exigiria
+mover 119M + 105M de mundo e reescrever o `data_dir` de cada servidor no
+banco — com o Edu jogando. Fica para uma janela em que o painel possa parar.
+
+### Testes novos
+
+| teste | o que prova |
+|---|---|
+| `internal/web/spa_test.go` | rota de API inexistente devolve 404 JSON; o resto ainda cai na SPA |
+| `internal/store/servers_test.go` → `TestCreateRemoveCreateSamePort` | remover libera a porta e o id na hora |
+| `internal/manager/create_test.go` | o mesmo ciclo pelo caminho real, mais o conflito de porta nomeado e o consentimento para reaproveitar mundo |
+| `tools/uitest/` (`make test-ui`) | o ciclo inteiro pela interface, num navegador de verdade |

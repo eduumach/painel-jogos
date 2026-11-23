@@ -520,6 +520,14 @@ function Maintenance({ s }: { s: Server }) {
             Apaga o cadastro e o container. <strong>A pasta de dados fica
             onde está</strong> — o painel nunca apaga mundo de jogo.
           </p>
+          {confirming && (
+            <p className="mt-1.5 text-[12.5px] text-fraco">
+              O mundo continua em{" "}
+              <code className="font-mono">{s.data_dir}</code>. Para usar de
+              novo, crie um servidor com o mesmo nome e marque “reaproveitar a
+              pasta”.
+            </p>
+          )}
         </div>
         {confirming ? (
           <div className="flex gap-2">

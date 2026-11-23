@@ -145,6 +145,9 @@ está publicada, em vez de deixar o jogador descobrir sozinho que não conecta.
 
 ## Wake-on-connect: por que foi feito à mão
 
+> Versão curta abaixo; o registro completo da decisão, com o que ela custa,
+> está em [`docs/DECISOES.md`](docs/DECISOES.md).
+
 Pesquisei as duas opções prontas antes de escrever qualquer coisa. As duas são
 mantidas (novembro de 2026):
 
@@ -323,11 +326,17 @@ Regra deste repositório, e de tudo que vier depois:
 - **A interface é toda em português**: rótulo, botão, mensagem de erro na
   tela, MOTD, README e relatório. O jogador e o Edu nunca leem inglês.
 - **Sem comentário que descreve o que a linha faz.** Sobrevive só o
-  comentário que explica um *porquê* que o código não consegue dizer — a
-  pegadinha do `STOP_DURATION` do itzg, o motivo de não usar o lazymc, o
-  contexto da escuta que não pode ser o da requisição HTTP. São hoje cerca
-  de uma dúzia no projeto inteiro. Explicação de desenho mora aqui no README
-  ou em `docs/`, não no meio do código.
+  comentário que explica um *porquê* que o código não consegue dizer, e só
+  enquanto couber em uma ou duas linhas — a pegadinha do `STOP_DURATION` do
+  itzg, o contexto da escuta que não pode ser o da requisição HTTP, o `]: `
+  no parse de log.
+- **Explicação longa de desenho vai para [`docs/DECISOES.md`](docs/DECISOES.md)**,
+  não para o meio do código. É lá que está, por extenso, por que o
+  wake-on-connect é nosso e não do lazymc, e por que só o login de quem está
+  na whitelist acorda o servidor. No código fica, no máximo, uma linha
+  apontando para lá.
+- **Sem doc comment de símbolo exportado.** Isto é uma aplicação, não uma
+  biblioteca publicada: ninguém vai ler `go doc` disto.
 
 Onde os dois idiomas se encontram, a tradução fica na borda: os estados
 (`stopped`, `starting`, `running`, `stopping`) e os tipos de evento
@@ -345,6 +354,7 @@ Nada é instalado na máquina: Go e Node rodam em container.
 ```sh
 make check       # gofmt + go vet + tsc + go test
 make test        # só os testes
+make test-ui     # dirige a tela num chromium, contra o painel no ar
 make web-dev     # vite dev na 5180, com proxy para a API na 8099
 make build       # bin/painel (Linux)
 make exe         # dist/*.exe (Windows)
@@ -366,6 +376,9 @@ internal/web          API JSON, SSE, autenticação, frontend embutido
 web/                  Vite + React + TypeScript + Tailwind
 tools/mcping.py       cliente mínimo de Minecraft, para testar o gateway
 tools/screenshots/    chromium headless que tira as imagens de docs/
+tools/uitest/         teste de interface: criar, remover e criar na mesma porta
+docs/DECISOES.md      por que o painel é do jeito que é
+docs/RELATORIO-FASE1.md  o que foi entregue na fase 1, com as saídas dos testes
 ```
 
 A lógica mora nos pacotes internos e os handlers HTTP são cascas finas. Isso é

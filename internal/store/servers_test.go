@@ -122,3 +122,45 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("ajuste não sobrescreveu: %q", v)
 	}
 }
+
+// TestCreateRemoveCreateSamePort is the cycle the panel has to survive:
+// a removed server must free its port for the next one, right away.
+func TestCreateRemoveCreateSamePort(t *testing.T) {
+	st := openTest(t)
+
+	first := fakeServer("mc-um")
+	first.GamePort = 25566
+	if err := st.CreateServer(first); err != nil {
+		t.Fatal(err)
+	}
+	if who, _ := st.PortInUse(25566, ""); who != "mc-um" {
+		t.Fatalf("a porta devia estar com mc-um, veio %q", who)
+	}
+
+	if err := st.DeleteServer("mc-um"); err != nil {
+		t.Fatal(err)
+	}
+	if who, err := st.PortInUse(25566, ""); err != nil || who != "" {
+		t.Fatalf("depois de remover, a porta tem que estar livre: %q (%v)", who, err)
+	}
+
+	second := fakeServer("mc-dois")
+	second.GamePort = 25566
+	if err := st.CreateServer(second); err != nil {
+		t.Fatalf("criar na mesma porta depois de remover: %v", err)
+	}
+	got, exists, err := st.Server("mc-dois")
+	if err != nil || !exists {
+		t.Fatalf("exists=%v err=%v", exists, err)
+	}
+	if got.GamePort != 25566 {
+		t.Errorf("porta: %d", got.GamePort)
+	}
+
+	// E o id antigo volta a estar livre também.
+	again := fakeServer("mc-um")
+	again.GamePort = 25567
+	if err := st.CreateServer(again); err != nil {
+		t.Fatalf("recriar o id removido: %v", err)
+	}
+}

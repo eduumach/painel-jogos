@@ -14,26 +14,7 @@ import (
 	"painel-jogos/internal/model"
 )
 
-// minecraftProtocol is wake-on-connect for Minecraft.
-//
-// Why this is implemented here instead of using lazymc / lazymc-docker-proxy:
-// those tools want to own the container lifecycle ("managed solely by the
-// lazymc container"), and here the owner is the panel — it has the buttons,
-// the idle timer, the whitelist and the session history. Two processes
-// deciding when to start and stop the same container is a guaranteed fight.
-//
-// The game port is exposed to the internet, so the rules are:
-//
-//   - a Server List Ping NEVER starts anything; every bot on the internet
-//     makes that request and all it gets is the "sleeping" MOTD;
-//   - only the login packet may wake the server, and only if the name is on
-//     the whitelist. A refusal is recorded in the history.
-//
-// Known limit: at the login stage the name has not been verified with Mojang
-// yet (authentication happens later), so somebody who knows a whitelisted
-// nick can wake the server — but cannot get in, because the server runs with
-// online-mode and the whitelist. The wake cooldown and the idle shutdown are
-// what bound the damage.
+// Why this is not lazymc, and why only a whitelisted login may wake: docs/DECISOES.md
 type minecraftProtocol struct{}
 
 func (minecraftProtocol) Serve(ctx context.Context, c net.Conn, s model.Server, a Target) error {

@@ -5,6 +5,7 @@
 #   make down      derruba o painel (os servidores de jogo continuam no ar)
 #   make logs      acompanha o log do painel
 #   make test      roda os testes (inclui o que prova que recriar não perde o mundo)
+#   make test-ui   dirige a tela num chromium: criar, remover, criar na mesma porta
 #   make exe       gera o .exe para Windows em dist/
 
 SHELL  := /bin/sh
@@ -98,6 +99,10 @@ seed: ## enche o banco com dados de demonstração (servidores, jogadores, seman
 .PHONY: seed-clear
 seed-clear: ## apaga só os dados de demonstração
 	docker compose exec painel painel seed --clear --data $(DATA)
+
+.PHONY: test-ui
+test-ui: ## teste de interface contra o painel no ar (criar -> remover -> criar na mesma porta)
+	./tools/uitest.sh
 
 .PHONY: screenshots
 screenshots: ## tira screenshots de todas as telas (claro, escuro e celular)
