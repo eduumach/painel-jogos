@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Copy, KeyRound, Plus, Trash2 } from "../icons";
-import { api, type AppState, type Server } from "../api";
+import { api, type AppState, type Security, type Server } from "../api";
 import {
   Notice,
   Button,
@@ -69,6 +69,7 @@ export function Settings({
         </Card>
 
         <LookCard />
+        <SecurityCard />
         <ChangePassword />
         <CurseForgeCard />
         <TokensCard />
@@ -250,6 +251,93 @@ function SignOutCard({ onDone }: { onDone?: () => void }) {
       >
         Sair do painel
       </Button>
+    </Card>
+  );
+}
+
+function SecurityCard() {
+  const [info, setInfo] = useState<Security | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function refresh() {
+    try {
+      setInfo(await api.security());
+    } catch {
+      setInfo(null);
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  async function change(on: boolean) {
+    setSaving(true);
+    setError("");
+    try {
+      await api.setLocalOnly(on);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="p-5" id="seguranca">
+      <Label as="h2">quem pode abrir o painel</Label>
+      <p className="mt-2 max-w-[68ch] text-meta leading-relaxed text-fraco">
+        Ligado, o painel só atende quem vem da rede de casa, do próprio
+        computador ou do Tailscale — qualquer outro endereço leva um 403 antes
+        de chegar na tela de senha. É a tranca que continua valendo se a porta
+        ficar aberta no roteador por esquecimento.
+      </p>
+
+      {info?.from_internet && (
+        <div className="mt-3">
+          <Notice tone="warning">
+            Você está acessando de <strong>{info.remote_ip}</strong>, que está
+            fora da rede local. Ligar a tranca agora deixaria você mesmo do lado
+            de fora, então o painel não deixa: faça isso de casa ou pelo
+            Tailscale.
+          </Notice>
+        </div>
+      )}
+
+      <div className="mt-4">
+        <Toggle
+          label="Só rede local e Tailscale"
+          description={
+            info?.local_only
+              ? "ligado: acesso pela internet recusado com 403"
+              : "desligado: qualquer endereço chega na tela de senha"
+          }
+          on={info?.local_only ?? false}
+          disabled={saving || info === null || info.from_internet}
+          onChange={change}
+        />
+      </div>
+
+      {info && !info.from_internet && (
+        <p className="mt-2 text-meta text-tenue">
+          seu endereço agora: <code className="font-mono">{info.remote_ip}</code>{" "}
+          (rede local)
+        </p>
+      )}
+
+      <p className="mt-4 max-w-[68ch] text-meta text-tenue">
+        Independente disso, a tela de senha conta as tentativas erradas por
+        endereço: depois de algumas, o endereço fica alguns minutos de castigo,
+        e cada bloqueio aparece na Atividade. Acertar a senha zera a contagem.
+      </p>
+
+      {error && (
+        <div className="mt-2">
+          <ErrorText>{error}</ErrorText>
+        </div>
+      )}
     </Card>
   );
 }

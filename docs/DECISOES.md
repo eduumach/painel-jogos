@@ -339,6 +339,61 @@ dele sabe o que está procurando.
 O mesmo componente desenha a tela de Atividade, que é a mesma coisa sem filtro
 de servidor.
 
+## 16. A porta do painel na internet: freio no login e uma tranca de verdade
+
+**Onde no código:** `internal/web/guard.go`, `internal/web/web.go`
+
+A 8099 foi encaminhada no roteador para um amigo configurar mods, e o log
+mostrou login vindo do IP público da casa. O que existia contra tentativa em
+série era um `time.Sleep(time.Second)` na resposta errada — que não segura
+nada: dez requisições em paralelo dormem juntas e respondem juntas.
+
+### O freio
+
+Contagem por endereço, em memória:
+
+| erros | o que acontece |
+|---|---|
+| 1 a 3 | resposta na hora |
+| 4 | a resposta demora 1 s |
+| 5 | **bloqueio de 1 minuto** (`429` com `Retry-After`), e o bloqueio vira linha na Atividade |
+| rodada seguinte | as tentativas voltam, e o próximo bloqueio é o dobro, até o teto de 15 min |
+| acertou | a contagem some inteira |
+
+Duas escolhas que valem explicar. **Bloquear não conta como tentativa**: quem
+está de castigo e insiste não aumenta o castigo, senão quem esqueceu a senha
+ficaria preso num poço que só fundo. E **o castigo cresce por rodada
+cumprida**, não por erro: dá cinco tentativas novas a cada volta, o que é
+suficiente para uma pessoa e inútil para um robô, que precisaria de milhões.
+
+A memória é do processo: reiniciar o painel limpa os bloqueios. É aceitável —
+a conta existe para tornar a força bruta inviável no tempo, e quem reinicia o
+painel é quem tem a máquina.
+
+### A tranca
+
+O modo **só rede local** (desligado por padrão) recusa com `403`, antes de
+qualquer rota, tudo que não vier de `127/8`, `10/8`, `172.16/12`,
+`192.168/16`, `100.64/10` (Tailscale) ou IPv6 local. É a tranca que sobrevive
+a esquecer a porta aberta no roteador: mesmo com a porta encaminhada, de fora
+não se chega nem na tela de senha.
+
+O painel **não deixa ligar a tranca de fora da rede local** — ligar de fora
+trancaria quem está ligando do lado de fora.
+
+E quando o acesso vem de fora sem a tranca ligada, a tela avisa: "este painel
+está sendo acessado pela internet", com link para o ajuste. Informação, não
+bloqueio: quem encaminhou a porta de propósito continua trabalhando.
+
+### O resto da superfície
+
+Cookie de sessão `HttpOnly`, `SameSite=Lax` e `Secure` **só quando a conexão é
+https** — marcar `Secure` num painel servido por http faria o navegador
+descartar o cookie e ninguém entraria. O `X-Forwarded-Proto` de um proxy só
+vale se o proxy estiver na própria máquina. Resposta de API com
+`Cache-Control: no-store`, e todas com `nosniff`, `Referrer-Policy:
+no-referrer` e `X-Frame-Options: DENY`.
+
 ## Decisões curtas, registradas no próprio código
 
 Estas cabem em uma ou duas linhas e ficam ao lado do código que elas explicam,

@@ -8,6 +8,7 @@ import (
 const (
 	KeyPasswordHash     = "password_hash"
 	KeyCurseForgeAPIKey = "curseforge_api_key"
+	KeyLocalOnly        = "local_only"
 )
 
 func (s *Store) Setting(key string) (string, bool, error) {

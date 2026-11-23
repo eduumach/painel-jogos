@@ -25,6 +25,8 @@ export const eventText: Record<string, string> = {
   password_changed: "senha trocada",
   token_created: "chave de acesso criada",
   token_revoked: "chave de acesso revogada",
+  login_blocked: "endereço bloqueado por errar a senha várias vezes",
+  local_only: "modo “só rede local” mudado",
   mods_applied: "lista de mods aplicada",
   mod_added: "mod escolhido",
   mod_removed: "mod tirado da lista",
@@ -41,6 +43,8 @@ export const eventText: Record<string, string> = {
 const playerEvents = new Set(["joined", "left"]);
 
 const toneOf: Record<string, string> = {
+  login_blocked: "bg-espera",
+  local_only: "bg-espera",
   mods_failed: "bg-alerta",
   crashed: "bg-alerta",
   error: "bg-alerta",

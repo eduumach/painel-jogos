@@ -25,11 +25,13 @@ export function Layout({
   system,
   servers = [],
   connection,
+  exposed = false,
   onSignOut,
 }: {
   system?: SystemInfo;
   servers?: Server[];
   connection: string;
+  exposed?: boolean;
   onSignOut: () => void;
 }) {
   return (
@@ -101,6 +103,7 @@ export function Layout({
 
       <main id="conteudo" className="md:pl-[244px]">
         <div className="mx-auto w-full max-w-5xl px-5 py-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:px-10 md:py-10 md:pb-10">
+          {exposed && <InternetWarning />}
           <Outlet />
         </div>
       </main>
@@ -131,6 +134,24 @@ export function Layout({
           ))}
         </ul>
       </nav>
+    </div>
+  );
+}
+
+function InternetWarning() {
+  return (
+    <div
+      role="status"
+      className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-espera/40 bg-elevada px-3 py-2 text-meta text-espera"
+    >
+      <span>
+        <strong>Este painel está sendo acessado pela internet.</strong> Enquanto
+        a porta estiver aberta no roteador, qualquer um que a encontre chega
+        nesta tela de senha.
+      </span>
+      <NavLink to="/settings" className="underline underline-offset-2">
+        ver o ajuste “só rede local”
+      </NavLink>
     </div>
   );
 }

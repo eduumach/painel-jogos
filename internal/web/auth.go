@@ -3,7 +3,6 @@ package web
 import (
 	"crypto/rand"
 	"encoding/base64"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -105,12 +104,13 @@ func (s *Server) authenticated(r *http.Request) bool {
 	return s.ses.valid(c.Value)
 }
 
-func (s *Server) issueCookie(w http.ResponseWriter) {
+func (s *Server) issueCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
 		Value:    s.ses.create(),
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   overHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(sessionTTL.Seconds()),
 	})
@@ -159,28 +159,4 @@ func (s *Server) tokenFromRequest(r *http.Request) (store.Token, bool) {
 		return store.Token{}, false
 	}
 	return s.g.Store().CheckToken(strings.TrimSpace(partes[1]))
-}
-
-// While the panel has no password, only loopback, LAN and Tailscale may set
-// one. Otherwise the first machine on the network to find the port would own
-// the panel, and through it the host's Docker.
-func trustedAddress(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return true
-	}
-	if ip.IsPrivate() {
-		return true
-	}
-	if ip4 := ip.To4(); ip4 != nil {
-		return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
-	}
-	return len(ip) == net.IPv6len && ip[0] == 0xfd
 }

@@ -50,6 +50,7 @@ export function App() {
               system={state?.system}
               servers={state?.servers}
               connection={connection}
+              exposed={me.from_internet === true}
               onSignOut={refreshMe}
             />
           }

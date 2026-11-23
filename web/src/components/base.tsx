@@ -67,12 +67,15 @@ function Spinner() {
 export function Card({
   children,
   className,
+  id,
 }: {
   children: ReactNode;
   className?: string;
+  id?: string;
 }) {
   return (
     <div
+      id={id}
       className={cx(
         "rounded-card border border-borda bg-superficie shadow-card",
         className,

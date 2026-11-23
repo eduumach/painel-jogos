@@ -162,7 +162,16 @@ export interface Me {
   configured: boolean;
   authenticated: boolean;
   can_setup: boolean;
+  from_internet?: boolean;
+  local_only?: boolean;
+  remote_ip?: string;
   version: string;
+}
+
+export interface Security {
+  local_only: boolean;
+  from_internet: boolean;
+  remote_ip: string;
 }
 
 export class ApiError extends Error {
@@ -271,6 +280,14 @@ export const api = {
     request<Mod>(`/api/servers/${id}/mods`, {
       method: "POST",
       ...bodyOf({ slug, source }),
+    }),
+
+  security: () => request<Security>("/api/security"),
+
+  setLocalOnly: (local_only: boolean) =>
+    request<{ local_only: boolean }>("/api/security", {
+      method: "POST",
+      ...bodyOf({ local_only }),
     }),
 
   curseForge: () => request<{ configured: boolean }>("/api/curseforge"),

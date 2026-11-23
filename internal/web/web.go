@@ -29,25 +29,35 @@ import (
 var dist embed.FS
 
 type Server struct {
-	g   *manager.Manager
-	ses *sessionStore
-	mux *http.ServeMux
+	g     *manager.Manager
+	ses   *sessionStore
+	mux   *http.ServeMux
+	login *loginGuard
 
 	hostMu   sync.Mutex
 	host     dockersvc.HostInfo
 	hostAt   time.Time
 	hostOnce bool
+	refused  map[string]time.Time
 }
 
 func New(g *manager.Manager) (*Server, error) {
-	s := &Server{g: g, ses: newSessionStore(), mux: http.NewServeMux()}
+	s := &Server{
+		g:       g,
+		ses:     newSessionStore(),
+		mux:     http.NewServeMux(),
+		login:   newLoginGuard(),
+		refused: map[string]time.Time{},
+	}
 	if err := s.routes(); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Server) Handler() http.Handler { return accessLog(s.mux) }
+func (s *Server) Handler() http.Handler {
+	return accessLog(secureHeaders(localOnlyGuard(s.localOnly, s.noteRefusal, s.mux)))
+}
 
 func (s *Server) routes() error {
 	m := s.mux
@@ -82,6 +92,9 @@ func (s *Server) routes() error {
 	m.HandleFunc("POST /api/servers/{id}/modpack", s.requireAdmin(s.postModpack))
 	m.HandleFunc("GET /api/servers/{id}/mrpack", s.require(store.ScopePack, s.getMrpack))
 	m.HandleFunc("POST /api/servers/{id}/pack-link", s.requireAdmin(s.postPackLink))
+
+	m.HandleFunc("GET /api/security", s.require(store.ScopeRead, s.getSecurity))
+	m.HandleFunc("POST /api/security", s.requireAdmin(s.postSecurity))
 
 	m.HandleFunc("GET /api/curseforge", s.require(store.ScopeRead, s.getCurseForge))
 	m.HandleFunc("POST /api/curseforge", s.requireAdmin(s.postCurseForge))
@@ -164,7 +177,10 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"configured":    s.configured(),
 		"authenticated": s.configured() && s.authenticated(r),
-		"can_setup":     trustedAddress(r),
+		"can_setup":     localAddress(r),
+		"from_internet": !localAddress(r),
+		"local_only":    s.localOnly(),
+		"remote_ip":     remoteIP(r),
 		"version":       Version,
 	})
 }
@@ -174,7 +190,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "o painel já tem senha definida")
 		return
 	}
-	if !trustedAddress(r) {
+	if !localAddress(r) {
 		slog.Warn("tentativa de configurar o painel de fora da rede local", "remote", r.RemoteAddr)
 		writeError(w, http.StatusForbidden,
 			"a senha do painel só pode ser definida da rede local ou do Tailscale")
@@ -201,7 +217,7 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.g.Store().LogEvent("", "panel_configured", "senha definida de "+r.RemoteAddr)
 	slog.Info("painel configurado: senha definida", "remote", r.RemoteAddr)
-	s.issueCookie(w)
+	s.issueCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -211,20 +227,48 @@ func (s *Server) postLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "o painel ainda não tem senha definida")
 		return
 	}
+	ip := remoteIP(r)
+	if left, blocked := s.login.blocked(ip, time.Now()); blocked {
+		w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())))
+		writeError(w, http.StatusTooManyRequests,
+			"tentativas demais deste endereço: espere "+humanWait(left)+" e tente de novo")
+		return
+	}
+
 	var p passwordRequest
 	if err := readBody(w, r, &p); err != nil {
 		writeError(w, http.StatusBadRequest, "corpo inválido")
 		return
 	}
 	if !checkPassword(hash, p.Senha) {
-		time.Sleep(time.Second)
-		slog.Warn("tentativa de login recusada", "remote", r.RemoteAddr)
+		delay, block := s.login.fail(ip, time.Now())
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		slog.Warn("tentativa de login recusada", "remote", ip, "bloqueio", block)
+		if block > 0 {
+			_ = s.g.Store().LogEvent("", "login_blocked",
+				fmt.Sprintf("%s bloqueado por %s depois de errar a senha várias vezes",
+					ip, humanWait(block)))
+			w.Header().Set("Retry-After", strconv.Itoa(int(block.Seconds())))
+			writeError(w, http.StatusTooManyRequests,
+				"tentativas demais deste endereço: espere "+humanWait(block)+" e tente de novo")
+			return
+		}
 		writeError(w, http.StatusUnauthorized, "senha incorreta")
 		return
 	}
-	slog.Info("login aceito", "remote", r.RemoteAddr)
-	s.issueCookie(w)
+	s.login.succeeded(ip)
+	slog.Info("login aceito", "remote", ip)
+	s.issueCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func humanWait(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%d s", int(d.Seconds()+0.5))
+	}
+	return fmt.Sprintf("%d min", int((d + 30*time.Second).Minutes()))
 }
 
 func (s *Server) postLogout(w http.ResponseWriter, r *http.Request) {
@@ -262,9 +306,49 @@ func (s *Server) postPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.g.Store().LogEvent("", "password_changed", "trocada de "+r.RemoteAddr)
 	s.ses.forgetAll()
-	s.issueCookie(w)
+	s.issueCookie(w, r)
 	slog.Info("senha do painel trocada", "remote", r.RemoteAddr)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) getSecurity(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"local_only":    s.localOnly(),
+		"from_internet": !localAddress(r),
+		"remote_ip":     remoteIP(r),
+	})
+}
+
+func (s *Server) postSecurity(w http.ResponseWriter, r *http.Request) {
+	var p struct {
+		LocalOnly bool `json:"local_only"`
+	}
+	if err := readBody(w, r, &p); err != nil {
+		writeError(w, http.StatusBadRequest, "corpo inválido")
+		return
+	}
+	// Ligar a tranca de fora da rede local tranca quem está ligando.
+	if p.LocalOnly && !localAddress(r) {
+		writeError(w, http.StatusForbidden,
+			"você está acessando de fora da rede local: ligar isto agora deixaria "+
+				"você mesmo do lado de fora. Ligue de casa ou pelo Tailscale.")
+		return
+	}
+	value := "0"
+	if p.LocalOnly {
+		value = "1"
+	}
+	if err := s.g.Store().SetSetting(store.KeyLocalOnly, value); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	detail := "o painel voltou a aceitar acesso de qualquer rede"
+	if p.LocalOnly {
+		detail = "o painel passou a aceitar só a rede local e o Tailscale"
+	}
+	_ = s.g.Store().LogEvent("", "local_only", detail)
+	slog.Info("modo só rede local", "ligado", p.LocalOnly, "remote", remoteIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"local_only": p.LocalOnly})
 }
 
 func (s *Server) getTemplates(w http.ResponseWriter, r *http.Request) {

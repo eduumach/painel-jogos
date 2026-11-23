@@ -265,7 +265,18 @@ export function devData(path: string): unknown {
   const d = pick(set);
   const p = path.split("?")[0];
   if (p === "/api/me") {
-    return { configured: true, authenticated: true, can_setup: true, version: "worst" };
+    return {
+      configured: true,
+      authenticated: true,
+      can_setup: false,
+      from_internet: true,
+      local_only: false,
+      remote_ip: "198.51.100.23",
+      version: "worst",
+    };
+  }
+  if (p === "/api/security") {
+    return { local_only: false, from_internet: true, remote_ip: "198.51.100.23" };
   }
   if (p === "/api/servers") return d.state.servers;
   if (p === "/api/system") return d.state.system;

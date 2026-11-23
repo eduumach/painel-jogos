@@ -233,7 +233,36 @@ internet o dia inteiro. As regras:
   com o servidor no ar aplica na hora, por RCON, sem reiniciar.
 - **O RCON nunca escuta para fora**: o container do jogo não publica porta
   nenhuma, o RCON só existe dentro da rede `painel-jogos`.
-- **O painel nunca vai para a internet**: só LAN e Tailscale.
+### A porta do painel
+
+A 8099 **pode** acabar na internet (foi o que aconteceu quando o Edu
+encaminhou a porta no roteador para um amigo configurar mods). O painel
+assume isso:
+
+- **A tela de senha conta as tentativas por endereço.** Até três erros a
+  resposta é imediata; depois disso a resposta demora cada vez mais; no quinto
+  erro o endereço fica **1 minuto** de castigo (`429` com `Retry-After`).
+  Passado o castigo as tentativas voltam; quem errar tudo de novo pega o
+  dobro, e assim por diante até o teto de **15 minutos**. **Acertar a senha
+  zera tudo**, e cada bloqueio vira linha na Atividade. É por
+  endereço: ninguém tranca o Edu errando a senha de outro lugar.
+- **Modo “só rede local”** (Ajustes → *quem pode abrir o painel*), desligado
+  por padrão: ligado, o painel recusa com `403` qualquer requisição que não
+  venha de `127/8`, `10/8`, `172.16/12`, `192.168/16`, da faixa do Tailscale
+  (`100.64/10`) ou de IPv6 local — antes de chegar em qualquer rota. É a
+  tranca que continua valendo quando alguém esquece a porta aberta no
+  roteador. O painel não deixa ligar a tranca de fora da rede, para ninguém se
+  trancar do lado de fora.
+- **Aviso na tela** quando o acesso vem de fora dessas faixas: "este painel
+  está sendo acessado pela internet", com link para o ajuste. É informação,
+  não bloqueio.
+- **Cookie de sessão** `HttpOnly`, `SameSite=Lax` e `Secure` quando a conexão
+  é https (atrás de um proxy local que diga `X-Forwarded-Proto: https`).
+  Resposta de API vai com `Cache-Control: no-store`, e toda resposta leva
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` e
+  `X-Frame-Options: DENY`.
+- **A senha só pode ser definida de perto**: a primeira configuração exige
+  rede local, loopback ou Tailscale, mesmo com a porta aberta.
 
 **Limite conhecido, que não dá para resolver no proxy:** no estágio de login o
 nome ainda não foi verificado com a Mojang (a autenticação vem depois do
