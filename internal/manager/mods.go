@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"time"
 
 	"painel-jogos/internal/curseforge"
 	"painel-jogos/internal/model"
@@ -44,6 +45,7 @@ type ModSetup struct {
 	SupportsMods bool   `json:"supports_mods"`
 	ServerType   string `json:"server_type"`
 	Modpack      string `json:"modpack"`
+	AllowBeta    bool   `json:"allow_beta"`
 }
 
 func (g *Manager) ModSetup(id string) (ModSetup, bool) {
@@ -60,6 +62,7 @@ func (g *Manager) ModSetup(id string) (ModSetup, bool) {
 		GameVersion: cfg.Env[envGameVersion],
 		Modpack:     cfg.Env[envModrinthModpack],
 	}
+	setup.AllowBeta = strings.EqualFold(cfg.Env[envAllowedVersion], "beta")
 	if l, found := loaders[serverType]; found {
 		setup.Loader = l
 		setup.SupportsMods = true
@@ -164,12 +167,44 @@ func (g *Manager) SetModpack(ctx context.Context, id, pack string) error {
 	return nil
 }
 
-// ApplyMods writes the mod list into the container environment and recreates
-// the container, which is the only moment environment changes take effect.
-func (g *Manager) ApplyMods(ctx context.Context, id string) error {
-	mods, err := g.Mods(id)
+type ApplyOutcome struct {
+	ServerID    string   `json:"server_id"`
+	Mods        []string `json:"mods"`
+	Restarted   bool     `json:"restarted"`
+	Running     bool     `json:"running"`
+	LeftStopped bool     `json:"left_stopped"`
+	Failed      bool     `json:"failed"`
+	ExitCode    int      `json:"exit_code,omitempty"`
+	Failure     *Failure `json:"failure,omitempty"`
+	Message     string   `json:"message"`
+}
+
+// SetAllowBeta is the way out of a dependency that only ships beta builds,
+// which otherwise aborts the whole download and leaves the server dead.
+func (g *Manager) SetAllowBeta(ctx context.Context, id string, allow bool) error {
+	_, _, err := g.EditServer(ctx, id, func(s *model.Server) error {
+		if allow {
+			s.Env[envAllowedVersion] = "beta"
+		} else {
+			delete(s.Env, envAllowedVersion)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
+	}
+	what := "passou a aceitar versões beta de mod"
+	if !allow {
+		what = "voltou a aceitar só versões release de mod"
+	}
+	_ = g.st.LogEvent(id, "mods_version_type", what)
+	return nil
+}
+
+func (g *Manager) modEnv(id string) (map[string]string, []string, error) {
+	mods, err := g.Mods(id)
+	if err != nil {
+		return nil, nil, err
 	}
 	var modrinthSlugs, curseSlugs []string
 	for _, m := range mods {
@@ -181,50 +216,213 @@ func (g *Manager) ApplyMods(ctx context.Context, id string) error {
 	}
 	sort.Strings(modrinthSlugs)
 	sort.Strings(curseSlugs)
-	list := strings.Join(modrinthSlugs, ",")
-	curseList := strings.Join(curseSlugs, ",")
-
-	if curseList != "" && g.curseForgeKey() == "" {
-		return fmt.Errorf("tem mod do CurseForge na lista, mas falta a chave de API: ponha a sua em Configurações")
+	if len(curseSlugs) > 0 && g.curseForgeKey() == "" {
+		return nil, nil, fmt.Errorf("tem mod do CurseForge na lista, mas falta a chave de API: ponha a sua em Configurações")
 	}
 
-	key := g.curseForgeKey()
-	_, _, err = g.EditServer(ctx, id, func(s *model.Server) error {
-		if list == "" {
-			delete(s.Env, envModrinthProjects)
-		} else {
-			s.Env[envModrinthProjects] = list
-		}
-		if curseList == "" {
-			delete(s.Env, envCurseForgeFiles)
-			delete(s.Env, envCurseForgeKey)
-		} else {
-			s.Env[envCurseForgeFiles] = curseList
-			s.Env[envCurseForgeKey] = key
-		}
-		if list == "" && curseList == "" {
-			delete(s.Env, envModrinthDeps)
-		} else {
-			s.Env[envModrinthDeps] = "required"
-		}
-		return nil
-	})
-	if err != nil {
-		return err
+	all := append(append([]string{}, modrinthSlugs...), curseSlugs...)
+	env := map[string]string{
+		envModrinthProjects: strings.Join(modrinthSlugs, ","),
+		envCurseForgeFiles:  strings.Join(curseSlugs, ","),
+		envModrinthDeps:     "required",
+		// Without this a failed download leaves half-written jars behind, and
+		// the next apply stacks a second copy of the same mod on top.
+		envRemoveOldMods:    "TRUE",
+		envRemoveOldInclude: "*.jar",
 	}
-
-	total := len(modrinthSlugs) + len(curseSlugs)
-	reason := fmt.Sprintf("aplicando %d mod(s)", total)
-	if total == 0 {
-		reason = "removendo todos os mods"
+	if len(curseSlugs) > 0 {
+		env[envCurseForgeKey] = g.curseForgeKey()
 	}
-	slog.Info("aplicando mods", "server", id, "modrinth", modrinthSlugs, "curseforge", curseSlugs)
-	_ = g.st.LogEvent(id, "mods_applied", reason+": "+strings.TrimSuffix(list+" "+curseList, " "))
-	return g.RecreateServer(ctx, id, reason)
+	if len(all) == 0 {
+		env[envModrinthDeps] = ""
+		env[envRemoveOldMods] = ""
+		env[envRemoveOldInclude] = ""
+	}
+	return env, all, nil
 }
 
-const envCurseForgeFiles = "CURSEFORGE_FILES"
-const envCurseForgeKey = "CF_API_KEY"
+// ApplyMods runs the whole apply in the background: the HTTP call should not
+// hang for the minutes a modpack takes. Progress shows up as the action on
+// the server, and a failure as its error.
+func (g *Manager) ApplyMods(ctx context.Context, id string) error {
+	if _, err := g.Mods(id); err != nil {
+		return err
+	}
+	if s := g.find(id); s == nil || s.cfg.Demo.Active {
+		return fmt.Errorf("servidor %q não aceita aplicar mods", id)
+	}
+	go func() {
+		if _, err := g.ApplyModsAndWait(context.WithoutCancel(ctx), id); err != nil {
+			slog.Error("aplicar mods falhou", "server", id, "error", err)
+		}
+	}()
+	return nil
+}
+
+// ApplyModsAndWait does the same thing but waits for the end, which is what
+// the MCP needs: writing the list is useless if nobody says whether the
+// server came back.
+func (g *Manager) ApplyModsAndWait(ctx context.Context, id string) (ApplyOutcome, error) {
+	out := ApplyOutcome{ServerID: id}
+
+	env, slugs, err := g.modEnv(id)
+	if err != nil {
+		return out, err
+	}
+	out.Mods = slugs
+
+	if _, _, err := g.EditServer(ctx, id, func(s *model.Server) error {
+		for k, v := range env {
+			if v == "" {
+				delete(s.Env, k)
+				continue
+			}
+			s.Env[k] = v
+		}
+		return nil
+	}); err != nil {
+		return out, err
+	}
+
+	s, err := g.beginAction(id)
+	if err != nil {
+		return out, err
+	}
+	defer s.opMu.Unlock()
+	defer g.setAction(s, "")
+
+	s.mu.RLock()
+	cfg, tpl := s.cfg, s.tpl
+	wasUp := s.state == Running || s.state == Starting
+	s.mu.RUnlock()
+
+	reason := fmt.Sprintf("aplicando %d mod(s)", len(slugs))
+	if len(slugs) == 0 {
+		reason = "removendo todos os mods"
+	}
+	slog.Info("aplicando mods", "server", id, "mods", slugs, "was_up", wasUp)
+	_ = g.st.LogEvent(id, "mods_applied", reason+": "+strings.Join(slugs, ","))
+
+	g.setAction(s, "preparing")
+	closed, _ := g.st.CloseAllSessions(id, time.Now(), "container recriado: "+reason)
+	if err := g.dk.Recreate(ctx, tpl.Spec(cfg, g.op.Network), stopTimeoutSeconds); err != nil {
+		g.failed(s, "aplicar mods", err)
+		return out, err
+	}
+	detail := reason + " — a pasta de dados foi preservada: " + cfg.DataDir
+	if closed > 0 {
+		detail = fmt.Sprintf("%s (%d sessão(ões) fechada(s))", detail, closed)
+	}
+	_ = g.st.LogEvent(id, "recreated", detail)
+
+	s.mu.Lock()
+	s.state = Stopped
+	s.ip, s.players, s.memoryMB, s.emptySince, s.crash = "", nil, 0, nil, ""
+	s.mu.Unlock()
+
+	if !wasUp {
+		out.LeftStopped = true
+		out.Message = "mods gravados. O servidor estava dormindo e continua dormindo: " +
+			"os mods são baixados na primeira vez que ele ligar."
+		g.notify()
+		return out, nil
+	}
+
+	out.Restarted = true
+	g.setAction(s, "starting")
+	if err := g.dk.Start(ctx, cfg.ContainerName()); err != nil {
+		g.failed(s, "aplicar mods", err)
+		return out, err
+	}
+	s.mu.Lock()
+	s.state = Starting
+	s.mu.Unlock()
+	_ = g.st.LogEvent(id, "started", "voltando depois de aplicar mods")
+	g.notify()
+
+	return g.waitAfterApply(ctx, s, out)
+}
+
+// waitAfterApply is the part that was missing: a server that dies while
+// downloading mods used to just look asleep.
+func (g *Manager) waitAfterApply(ctx context.Context, s *serverState, out ApplyOutcome) (ApplyOutcome, error) {
+	id := out.ServerID
+	deadline := time.Now().Add(modApplyTimeout)
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+
+	for {
+		state, err := g.dk.Inspect(ctx, s.cfg.ContainerName())
+		if err != nil {
+			return out, err
+		}
+		switch {
+		case !state.Running && state.Exists && state.ExitCode != 0:
+			return g.reportApplyFailure(ctx, s, out, state.ExitCode)
+		case state.Running:
+			s.mu.RLock()
+			cfg, drv := s.cfg, s.drv
+			s.mu.RUnlock()
+			if drv.Ready(ctx, state.IP, cfg) == nil {
+				s.mu.Lock()
+				s.state = Running
+				s.ip = state.IP
+				s.mu.Unlock()
+				out.Running = true
+				out.Message = fmt.Sprintf("%d mod(s) aplicados e o servidor voltou ao ar", len(out.Mods))
+				_ = g.st.LogEvent(id, "ready", "servidor aceitando jogadores")
+				g.notify()
+				return out, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			out.Message = "os mods foram gravados, mas o servidor não respondeu no tempo esperado — veja os logs"
+			g.notify()
+			return out, nil
+		}
+		select {
+		case <-ctx.Done():
+			return out, ctx.Err()
+		case <-tick.C:
+		}
+	}
+}
+
+func (g *Manager) reportApplyFailure(ctx context.Context, s *serverState, out ApplyOutcome, exitCode int) (ApplyOutcome, error) {
+	id := out.ServerID
+	lines, _ := g.dk.Logs(ctx, s.cfg.ContainerName(), 200)
+	failure, found := ExplainFailure(lines)
+	if !found {
+		failure = Failure{Summary: fmt.Sprintf("o container saiu com código %d ao preparar os mods", exitCode)}
+	}
+
+	out.Failed = true
+	out.ExitCode = exitCode
+	out.Failure = &failure
+	out.Message = failure.Summary
+
+	s.mu.Lock()
+	s.state = Stopped
+	s.crash = failure.Summary
+	s.mu.Unlock()
+
+	detail := failure.Summary
+	if failure.Hint != "" {
+		detail += " — " + failure.Hint
+	}
+	_ = g.st.LogEvent(id, "mods_failed", detail)
+	slog.Error("aplicar mods: o servidor morreu", "server", id, "exit", exitCode, "why", failure.Summary)
+	g.notify()
+	return out, nil
+}
+
+const (
+	envCurseForgeFiles  = "CURSEFORGE_FILES"
+	envCurseForgeKey    = "CF_API_KEY"
+	envRemoveOldMods    = "REMOVE_OLD_MODS"
+	envRemoveOldInclude = "REMOVE_OLD_MODS_INCLUDE"
+	envAllowedVersion   = "MODRINTH_ALLOWED_VERSION_TYPE"
+)
 
 func (g *Manager) curseForgeKey() string {
 	v, _, err := g.st.Setting(store.KeyCurseForgeAPIKey)

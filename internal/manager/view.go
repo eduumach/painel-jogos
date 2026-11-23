@@ -75,7 +75,7 @@ func (g *Manager) viewOf(s *serverState) ServerView {
 	}
 	v := ServerView{
 		ID: c.ID, Name: c.Name, Template: c.Template, Game: game,
-		State: s.state, Action: s.action, Err: s.errMsg, Demo: c.Demo.Active,
+		State: s.state, Action: s.action, Err: firstNonEmpty(s.errMsg, s.crash), Demo: c.Demo.Active,
 		Exists: s.exists, MemoryMB: round1(s.memoryMB),
 		Players: s.players, MaxPlayers: s.maxPlayers,
 		AlwaysOn:      c.AlwaysOn,
@@ -287,4 +287,13 @@ func refusalText(reason string) string {
 		return t
 	}
 	return reason
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

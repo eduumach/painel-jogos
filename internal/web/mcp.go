@@ -50,6 +50,14 @@ func (p mcpPanel) RemoveMod(ctx context.Context, id, slug string) error {
 	return p.s.g.RemoveMod(ctx, id, slug)
 }
 
+func (p mcpPanel) ApplyMods(ctx context.Context, id string) (any, error) {
+	return p.s.g.ApplyModsAndWait(ctx, id)
+}
+
+func (p mcpPanel) SetAllowBeta(ctx context.Context, id string, allow bool) error {
+	return p.s.g.SetAllowBeta(ctx, id, allow)
+}
+
 func (p mcpPanel) ExportPack(ctx context.Context, id string) (any, error) {
 	cfg, ok := p.s.g.Config(id)
 	if !ok {

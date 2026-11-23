@@ -124,6 +124,7 @@ export interface ModSetup {
   supports_mods: boolean;
   server_type: string;
   modpack: string;
+  allow_beta: boolean;
 }
 
 export interface Mod {
@@ -273,6 +274,12 @@ export const api = {
 
   applyMods: (id: string) =>
     request<Server>(`/api/servers/${id}/mods/apply`, { method: "POST" }),
+
+  setAllowBeta: (id: string, allow: boolean) =>
+    request<{ setup: ModSetup }>(`/api/servers/${id}/mods/allow-beta`, {
+      method: "POST",
+      ...bodyOf({ allow }),
+    }),
 
   setModpack: (id: string, modpack: string) =>
     request<{ setup: ModSetup }>(`/api/servers/${id}/modpack`, {

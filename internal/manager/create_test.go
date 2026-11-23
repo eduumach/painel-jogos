@@ -188,3 +188,85 @@ func TestCreateRequiresNameAndWhitelist(t *testing.T) {
 		t.Error("sem whitelist devia falhar")
 	}
 }
+
+// TestModEnvCleansOldJars covers the duplicate-jar bug: a failed download
+// left a truncated jar behind and the next apply stacked a second copy of
+// the same mod next to it.
+func TestModEnvCleansOldJars(t *testing.T) {
+	g, _ := testManager(t)
+	ctx := context.Background()
+
+	srv, err := g.CreateServer(ctx, "minecraft", "", answers("Servidor Mods", "25566"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Store().AddMod(store.Mod{ServerID: srv.ID, Slug: "lithium", Title: "Lithium"}); err != nil {
+		t.Fatal(err)
+	}
+
+	env, slugs, err := g.modEnv(srv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slugs) != 1 || slugs[0] != "lithium" {
+		t.Fatalf("slugs: %v", slugs)
+	}
+	if env["REMOVE_OLD_MODS"] != "TRUE" {
+		t.Error("sem REMOVE_OLD_MODS a pasta mods/ acumula jar de aplicação antiga")
+	}
+	if env["REMOVE_OLD_MODS_INCLUDE"] != "*.jar" {
+		t.Errorf("REMOVE_OLD_MODS_INCLUDE: %q", env["REMOVE_OLD_MODS_INCLUDE"])
+	}
+	if env["MODRINTH_PROJECTS"] != "lithium" {
+		t.Errorf("MODRINTH_PROJECTS: %q", env["MODRINTH_PROJECTS"])
+	}
+	if env["MODRINTH_DOWNLOAD_DEPENDENCIES"] != "required" {
+		t.Errorf("dependências: %q", env["MODRINTH_DOWNLOAD_DEPENDENCIES"])
+	}
+
+	// Tirar o último mod tem que limpar as variáveis, não deixar resto.
+	if _, err := g.Store().RemoveMod(srv.ID, "lithium"); err != nil {
+		t.Fatal(err)
+	}
+	env, slugs, err = g.modEnv(srv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(slugs) != 0 {
+		t.Fatalf("slugs: %v", slugs)
+	}
+	for _, k := range []string{"MODRINTH_PROJECTS", "CURSEFORGE_FILES", "MODRINTH_DOWNLOAD_DEPENDENCIES", "REMOVE_OLD_MODS"} {
+		if env[k] != "" {
+			t.Errorf("%s devia ficar vazio para ser apagado do container, veio %q", k, env[k])
+		}
+	}
+}
+
+func TestSetAllowBetaTogglesTheEnv(t *testing.T) {
+	g, _ := testManager(t)
+	ctx := context.Background()
+	srv, err := g.CreateServer(ctx, "minecraft", "", answers("Beta", "25566"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setup, _ := g.ModSetup(srv.ID); setup.AllowBeta {
+		t.Error("por padrão o servidor não aceita beta")
+	}
+	if err := g.SetAllowBeta(ctx, srv.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := g.Config(srv.ID)
+	if cfg.Env["MODRINTH_ALLOWED_VERSION_TYPE"] != "beta" {
+		t.Errorf("env: %v", cfg.Env)
+	}
+	if setup, _ := g.ModSetup(srv.ID); !setup.AllowBeta {
+		t.Error("a tela não enxergou que o beta ficou ligado")
+	}
+	if err := g.SetAllowBeta(ctx, srv.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ = g.Config(srv.ID)
+	if _, still := cfg.Env["MODRINTH_ALLOWED_VERSION_TYPE"]; still {
+		t.Error("desligar tem que apagar a variável")
+	}
+}

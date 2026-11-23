@@ -34,6 +34,8 @@ const (
 	playersInterval = 20 * time.Second
 	idleInterval    = 30 * time.Second
 	wakeCooldown    = 2 * time.Minute
+	// Big modpacks take a while to download before the server even starts.
+	modApplyTimeout = 12 * time.Minute
 )
 
 type PortKeeper interface {
@@ -62,6 +64,9 @@ type serverState struct {
 	emptySince *time.Time
 	lastWake   time.Time
 	errMsg     string
+	// crash survives the state refresh: a server that died while preparing
+	// mods must keep saying so until someone starts it again.
+	crash string
 }
 
 type Manager struct {
@@ -398,11 +403,16 @@ func (g *Manager) refreshState(ctx context.Context, s *serverState) {
 		if err := s.drv.Ready(ctx, ip, cfg); err == nil {
 			s.mu.Lock()
 			s.state = Running
+			s.crash = ""
 			s.mu.Unlock()
 			_ = g.st.LogEvent(cfg.ID, "ready", "servidor aceitando jogadores")
 			slog.Info("servidor pronto", "server", cfg.ID)
 			g.refreshPlayers(ctx, s)
 		}
+	}
+
+	if estadoAgora == Stopped && action == "" && est.Exists && est.ExitCode != 0 {
+		g.noteCrash(ctx, s, est.ExitCode)
 	}
 
 	if (previous == Running || previous == Stopping) && estadoAgora == Stopped {
@@ -575,4 +585,33 @@ func (g *Manager) followOnce(ctx context.Context, s *serverState) error {
 		g.notify()
 	}
 	return sc.Err()
+}
+
+// noteCrash records a container that died on its own. Without it a server
+// that failed to download its mods just looks asleep on the screen.
+func (g *Manager) noteCrash(ctx context.Context, s *serverState, exitCode int) {
+	s.mu.RLock()
+	already, name, id := s.crash, s.cfg.ContainerName(), s.cfg.ID
+	s.mu.RUnlock()
+	if already != "" {
+		return
+	}
+
+	lines, _ := g.dk.Logs(ctx, name, 200)
+	failure, found := ExplainFailure(lines)
+	if !found {
+		failure = Failure{Summary: fmt.Sprintf("o servidor parou sozinho com código de saída %d", exitCode)}
+	}
+
+	s.mu.Lock()
+	s.crash = failure.Summary
+	s.mu.Unlock()
+
+	detail := failure.Summary
+	if failure.Hint != "" {
+		detail += " — " + failure.Hint
+	}
+	_ = g.st.LogEvent(id, "crashed", detail)
+	slog.Error("servidor morreu sozinho", "server", id, "exit", exitCode, "why", failure.Summary)
+	g.notify()
 }

@@ -156,6 +156,55 @@ caminho é normalizado e o ancestral mais profundo que existe é resolvido com
 Cada ferramenta declara o escopo que exige: ler aceita o escopo menor,
 qualquer coisa que muda estado pede `admin`.
 
+## 7. Aplicar mods é uma operação que vai até o fim, e conta se morreu
+
+**Onde no código:** `internal/manager/mods.go`, `internal/manager/modfailure.go`
+
+A primeira versão escrevia a lista no container, recriava e dava o assunto
+por encerrado. Na prática isso produziu o pior resultado possível: o
+download de uma dependência falhou, o container saiu com código 1, e o painel
+seguiu mostrando "dormindo". O Edu só descobriu entrando no jogo e não
+achando os mods.
+
+Agora aplicar faz o ciclo inteiro:
+
+1. grava o ambiente (incluindo `REMOVE_OLD_MODS`, ver abaixo);
+2. recria o container;
+3. **se o servidor estava no ar, religa** — e espera o RCON responder antes de
+   dizer que acabou. Se estava dormindo, continua dormindo, mas a tela avisa
+   que os mods só serão baixados quando ele ligar;
+4. se o container morrer, lê o log, **traduz** o erro e mostra em vermelho na
+   aba Mods, além de gravar no histórico.
+
+A tradução vive em `ExplainFailure`. Ela existe porque o que o itzg imprime é
+um `NoApplicableVersionsException` de duzentos caracteres seguido de stack
+trace — informação zero para quem só quer jogar. O caso que motivou isso
+vira: *o mod "MezzConfig" só tem versão beta para NeoForge 1.21.1, e este
+servidor está aceitando só release*. Com a saída junto: ligar "aceitar
+versões beta".
+
+A morte silenciosa também é detectada fora do aplicar: qualquer container que
+saia sozinho com código diferente de zero vira um evento `crashed` e uma
+mensagem que **sobrevive ao laço de atualização** — por isso existe o campo
+`crash`, separado do `errMsg`, que é limpo a cada passo.
+
+## 8. A pasta de mods é refeita a cada aplicação
+
+**Onde no código:** `internal/manager/mods.go`, em `modEnv`
+
+Um download que falha no meio deixa `.jar` pela metade. Na primeira vez isso
+rendeu **dois JEI** na mesma pasta — um truncado de 2,3 MB e um inteiro de
+7,1 MB. Dois jars do mesmo mod é crash na certa no dia em que o loader
+resolver ler os dois.
+
+A aplicação passa `REMOVE_OLD_MODS=TRUE` com `REMOVE_OLD_MODS_INCLUDE=*.jar`,
+que é o mecanismo da própria imagem: ela limpa antes de instalar. O efeito é
+que aplicar é idempotente — a pasta termina exatamente com a lista atual,
+independente do que tenha sobrado da tentativa anterior.
+
+O preço, que é consciente: um `.jar` posto na mão dentro de `mods/` some na
+próxima aplicação. Quem manda na lista é o painel.
+
 ## Decisões curtas, registradas no próprio código
 
 Estas cabem em uma ou duas linhas e ficam ao lado do código que elas explicam,

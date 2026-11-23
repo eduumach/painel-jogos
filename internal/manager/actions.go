@@ -54,6 +54,7 @@ func (g *Manager) StartServer(ctx context.Context, id, reason string) error {
 		s.mu.Lock()
 		s.state = Starting
 		s.emptySince = nil
+		s.crash = ""
 		s.mu.Unlock()
 		_ = g.st.LogEvent(id, "started", reason)
 		slog.Info("servidor ligado", "server", id, "reason", reason)
@@ -390,7 +391,9 @@ func (g *Manager) EditServer(ctx context.Context, id string, mutate func(*model.
 		updated.Memory != before.Memory ||
 		!sameMap(before.Env, updated.Env)
 
-	_ = g.st.LogEvent(id, "edited", describeChange(before, updated))
+	if change := describeChange(before, updated); change != noChange {
+		_ = g.st.LogEvent(id, "edited", change)
+	}
 	g.notify()
 	return updated, needsRecreate, nil
 }
@@ -522,6 +525,8 @@ func sameMap(a, b map[string]string) bool {
 	return true
 }
 
+const noChange = "sem mudança efetiva"
+
 func describeChange(before, after model.Server) string {
 	var m []string
 	if before.Name != after.Name {
@@ -550,7 +555,7 @@ func describeChange(before, after model.Server) string {
 		m = append(m, "variáveis do jogo mudaram")
 	}
 	if len(m) == 0 {
-		return "sem mudança efetiva"
+		return noChange
 	}
 	return strings.Join(m, "; ")
 }

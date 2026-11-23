@@ -85,6 +85,25 @@ func (s *Server) postApplyMods(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, v)
 }
 
+type allowBetaRequest struct {
+	Allow bool `json:"allow"`
+}
+
+func (s *Server) postAllowBeta(w http.ResponseWriter, r *http.Request) {
+	var p allowBetaRequest
+	if err := readBody(w, r, &p); err != nil {
+		writeError(w, http.StatusBadRequest, "corpo inválido")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.g.SetAllowBeta(r.Context(), id, p.Allow); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	setup, _ := s.g.ModSetup(id)
+	writeJSON(w, http.StatusOK, map[string]any{"setup": setup})
+}
+
 type modpackRequest struct {
 	Modpack string `json:"modpack"`
 }

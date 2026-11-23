@@ -15,7 +15,7 @@ import {
   type ModSetup,
   type Server,
 } from "../api";
-import { Button, Card, Label, Notice, TextField } from "./base";
+import { Button, Card, Label, Notice, TextField, Toggle } from "./base";
 
 function sideBadge(clientSide: string, serverSide: string) {
   const client = clientSide !== "unsupported";
@@ -49,7 +49,7 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [applying, setApplying] = useState(false);
+  const [applyingState, setApplying] = useState(false);
   const [pack, setPack] = useState("");
   const [shareLink, setShareLink] = useState("");
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
@@ -144,6 +144,8 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
     );
   }
 
+  const stopped = s.state === "stopped";
+  const applying = s.action !== "" || applyingState;
   const isPlugin = setup.loader.project_type === "plugin";
   const installed = new Set(mods.map((m) => m.slug));
   const clientMods = mods.filter(
@@ -152,6 +154,17 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
 
   return (
     <div className="grid gap-4">
+      {s.error && (
+        <Card className="border-alerta/40 p-5">
+          <Label>a última aplicação não deu certo</Label>
+          <p className="mt-2 text-[13px] leading-relaxed text-alerta">{s.error}</p>
+          <p className="mt-2 text-[12.5px] text-fraco">
+            O servidor está parado. Corrija e aplique de novo — nenhum mod foi
+            instalado nesta tentativa.
+          </p>
+        </Card>
+      )}
+
       <Card className="p-5">
         <Label>como este servidor carrega mods</Label>
         <p className="mt-2 text-[13px] leading-relaxed text-fraco">
@@ -274,10 +287,36 @@ export function ModsPanel({ s, onChanged }: { s: Server; onChanged: () => void }
           </ul>
         )}
 
+        <div className="mt-5 border-t border-borda pt-4">
+          <Toggle
+            label="Aceitar versões beta de mod"
+            description="Alguns mods só têm versão beta para certas versões do jogo. Sem isto, uma dependência beta derruba o download inteiro e o servidor não sobe."
+            on={setup.allow_beta}
+            disabled={s.demo}
+            onChange={async (v) => {
+              setError("");
+              try {
+                await api.setAllowBeta(s.id, v);
+                await load();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : String(err));
+              }
+            }}
+          />
+        </div>
+
         <p className="mt-4 text-[12px] text-tenue">
           Aplicar reescreve a lista no container e{" "}
-          <strong>recria o container</strong>: o servidor reinicia, e o mundo e
-          o histórico continuam onde estão.
+          <strong>recria o container</strong>: o mundo e o histórico continuam
+          onde estão.{" "}
+          {stopped ? (
+            <strong>
+              Este servidor está dormindo: os mods só vão ser baixados quando
+              ele ligar.
+            </strong>
+          ) : (
+            "O servidor reinicia e o painel espera ele responder antes de dizer que acabou."
+          )}
         </p>
       </Card>
 

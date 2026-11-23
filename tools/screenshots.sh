@@ -31,6 +31,7 @@ docker run --rm \
   -e PANEL_PASSWORD="$PASSWORD" \
   -e OUT_DIR=/capturas \
   -e TZ="${TZ:-America/Sao_Paulo}" \
+  -e TARGET_SERVER="${TARGET_SERVER:-}" \
   -v "$OUT_DIR:/capturas" \
   painel-screenshots
 

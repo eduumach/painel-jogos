@@ -70,6 +70,7 @@ func (s *Server) routes() error {
 	m.HandleFunc("POST /api/servers/{id}/mods", s.requireAdmin(s.postMod))
 	m.HandleFunc("DELETE /api/servers/{id}/mods/{slug}", s.requireAdmin(s.deleteMod))
 	m.HandleFunc("POST /api/servers/{id}/mods/apply", s.requireAdmin(s.postApplyMods))
+	m.HandleFunc("POST /api/servers/{id}/mods/allow-beta", s.requireAdmin(s.postAllowBeta))
 	m.HandleFunc("POST /api/servers/{id}/modpack", s.requireAdmin(s.postModpack))
 	m.HandleFunc("GET /api/servers/{id}/mrpack", s.require(store.ScopePack, s.getMrpack))
 	m.HandleFunc("POST /api/servers/{id}/pack-link", s.requireAdmin(s.postPackLink))

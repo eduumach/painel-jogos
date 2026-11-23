@@ -21,6 +21,8 @@ type Panel interface {
 	ListMods(ctx context.Context, id string) (any, error)
 	AddMod(ctx context.Context, id, slug string) (any, error)
 	RemoveMod(ctx context.Context, id, slug string) error
+	ApplyMods(ctx context.Context, id string) (any, error)
+	SetAllowBeta(ctx context.Context, id string, allow bool) error
 	ExportPack(ctx context.Context, id string) (any, error)
 	SandboxOf(id string) (Sandbox, error)
 	Rcon(ctx context.Context, id, command string) (string, error)

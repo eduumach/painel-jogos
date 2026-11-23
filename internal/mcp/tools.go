@@ -126,6 +126,25 @@ var tools = []Tool{
 		},
 	},
 	{
+		Name: "apply_mods",
+		Description: "Aplica a lista de mods: grava no container, recria, religa se estava no ar " +
+			"e espera o servidor responder. Devolve o que aconteceu, inclusive o erro se ele morreu.",
+		Scope: store.ScopeAdmin,
+		Schema: obj(map[string]any{
+			"server":     str("id do servidor"),
+			"allow_beta": map[string]any{"type": "boolean", "description": "aceitar versões beta de mod antes de aplicar"},
+		}, "server"),
+		Run: func(ctx context.Context, p Panel, a map[string]any) (any, error) {
+			id := argString(a, "server")
+			if beta, ok := a["allow_beta"].(bool); ok {
+				if err := p.SetAllowBeta(ctx, id, beta); err != nil {
+					return nil, err
+				}
+			}
+			return p.ApplyMods(ctx, id)
+		},
+	},
+	{
 		Name:        "export_mrpack",
 		Description: "Monta o pack do cliente (.mrpack) e diz o que entrou e o que ficou de fora.",
 		Scope:       store.ScopeRead,

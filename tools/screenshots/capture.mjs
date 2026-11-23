@@ -100,12 +100,14 @@ try {
       await wait(1800);
 
       // descobre um servidor para a tela de detalhe: o que está no ar, se houver
-      const target = await page.evaluate(async () => {
+      const wanted = process.env.TARGET_SERVER ?? "";
+      const target = await page.evaluate(async (wanted) => {
         const r = await fetch("/api/servers");
         const s = await r.json();
         if (!Array.isArray(s) || s.length === 0) return null;
+        if (wanted && s.some((x) => x.id === wanted)) return wanted;
         return (s.find((x) => x.state === "running") ?? s[0]).id;
-      });
+      }, wanted);
 
       const screens = [
         { name: "02-servers", route: "/" },

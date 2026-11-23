@@ -333,7 +333,18 @@ jogadores.
 
 Juntar e tirar mod só mexe no banco. **Aplicar** escreve
 `MODRINTH_PROJECTS` com `MODRINTH_DOWNLOAD_DEPENDENCIES=required` e
-**recria o container**: o servidor reinicia, o mundo e o histórico ficam.
+**recria o container**. Se o servidor estava no ar, ele volta ao ar — e o
+painel só diz que acabou depois que o RCON responde. Se estava dormindo,
+continua dormindo e a tela avisa que os mods vêm no próximo start.
+
+Se o container morrer durante o download, a aba mostra o motivo em vermelho,
+traduzido, e o histórico registra. O caso mais comum é uma dependência que só
+tem versão **beta** para aquela versão do jogo: o toggle **"aceitar versões
+beta de mod"**, na mesma aba, resolve.
+
+A pasta `mods/` é refeita a cada aplicação (`REMOVE_OLD_MODS`), então ela
+termina sempre com a lista atual e nunca acumula jar de uma tentativa que
+falhou. Em compensação, `.jar` posto na mão ali some na próxima aplicação.
 
 Em vez da lista manual dá para apontar um **modpack inteiro** do Modrinth, o
 que troca o tipo para `MODRINTH` e usa `MODRINTH_MODPACK`.
@@ -383,7 +394,7 @@ O token sai de **Configurações → tokens de acesso**. O escopo manda:
 |---|---|
 | `read` | `list_servers`, `server_status`, `search_mods`, `list_mods`, `export_mrpack`, `read_file`, `read_logs` |
 | `operate` | o acima + `start_server`, `stop_server` |
-| `admin` | tudo + `add_mod`, `remove_mod`, `write_file`, `rcon` |
+| `admin` | tudo + `add_mod`, `remove_mod`, `apply_mods`, `write_file`, `rcon` |
 
 `read_file` e `write_file` só enxergam **`datapacks/`** e **`config/`**.
 Caminho absoluto, `..` e link simbólico para fora são recusados, e `world/`
