@@ -63,7 +63,7 @@ msg="painel no ar" endereco=http://0.0.0.0:8099
 $ curl -s http://127.0.0.1:8099/api/eu
 {"autenticado": false, "configurado": false, "pode_configurar": true, "versao": "fase1"}
 
-$ curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8099/api/servidores
+$ curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8099/api/servers
 503                      # sem senha definida, nada mais responde
 ```
 
@@ -76,14 +76,14 @@ msg="painel configurado: senha definida" remoto=100.64.242.108:53296
 ### 2.2 Criar servidor pelo template (validação inclusa)
 
 ```
-$ POST /api/servidores  {"template":"minecraft","respostas":{"nome":"Sem Lista","whitelist":""}}
+$ POST /api/servers  {"template":"minecraft","respostas":{"nome":"Sem Lista","whitelist":""}}
 {"erro":"o campo \"whitelist\" (Quem pode jogar (whitelist)) não pode ficar vazio"}
 
-$ POST /api/servidores  ... "tipo":"MINETEST" ...
+$ POST /api/servers  ... "tipo":"MINETEST" ...
 {"erro":"campo \"tipo\" (Tipo de servidor): \"MINETEST\" não está entre as opções
          (VANILLA, PAPER, FABRIC, FORGE, NEOFORGE)"}
 
-$ POST /api/servidores  ... (válido)                                       -> 201
+$ POST /api/servers  ... (válido)                                       -> 201
   id: mc-teste
   pasta_dados: /home/edu/hd/jogos/painel/servidores/mc-teste
   porta_jogo: 25565   porta_publicada: True   wake_on_connect: True
@@ -126,12 +126,12 @@ msg="servidor pronto" servidor=mc-teste            # 29s depois
 Com o servidor **no ar**, o gateway sai da frente e vira proxy:
 
 ```
-$ ./ferramentas/mcping.py status 127.0.0.1 25565
+$ ./tools/mcping.py status 127.0.0.1 25565
 versão   : 1.21.4          <-- resposta do servidor de verdade
 MOTD     : Minecraft do dragon
 jogadores: 0/10
 
-$ ./ferramentas/mcping.py login 127.0.0.1 25565 Edu 769
+$ ./tools/mcping.py login 127.0.0.1 25565 Edu 769
 chegou Encryption Request depois de 0.0s
   => o gateway costurou a conexão com o servidor de verdade
 ```
@@ -214,7 +214,7 @@ container do jogo: restarts: 0                <-- não foi reiniciado junto
 ### 2.8 Tokens de API com escopo
 
 ```
-GET  /api/servidores        com token de escopo "ler"     -> 200
+GET  /api/servers        com token de escopo "ler"     -> 200
 POST .../ligar              com o mesmo token             -> 403
    {"erro":"este token tem escopo \"ler\" e a operação pede \"operar\""}
 token inventado                                           -> 401
@@ -224,7 +224,7 @@ token revogado                                            -> 401
 ### 2.9 Testes automatizados
 
 ```
-$ make teste
+$ make test
 ok  painel-jogos/internal/dockersvc        # recriar container preserva o mundo
 ok  painel-jogos/internal/gerente          # sessões pelo log, reconciliação
 ok  painel-jogos/internal/jogos            # parse de log e de `list`
@@ -320,7 +320,7 @@ porta da internet e usando Tailscale.
 
 1. **Entrar com um cliente de Minecraft de verdade.** Não existe o jogo no
    dragon. Testei o gateway com um cliente mínimo que escrevi
-   (`ferramentas/mcping.py`), e testei o caminho das sessões com log real do
+   (`tools/mcping.py`), e testei o caminho das sessões com log real do
    servidor num teste automatizado — mas ninguém de carne e osso entrou ainda.
    **Peço ao Edu 2 minutos**: entrar de `192.168.24.150:25565` (ou do IP
    Tailscale) com o nick dele, jogar um pouco e sair. Isso fecha a última
@@ -359,9 +359,9 @@ porta da internet e usando Tailscale.
 4. **Whitelist.** Hoje tem "Edu" e "Rafa", que coloquei como exemplo no teste.
    Precisa virar a lista real antes de abrir a porta no roteador — e os nicks
    têm que ser os da conta Mojang, porque o servidor roda em online-mode.
-5. **Os dados de demonstração.** Deixei o banco populado (4 servidores
-   fictícios, 8 jogadores, 5 semanas de sessões) para ele olhar a interface
-   cheia. Quando enjoar: `make seed-limpar` apaga só o que é fictício.
+5. ~~**Os dados de demonstração.**~~ Já removidos (ver seção 10): o painel no
+   ar mostra só o `Minecraft de Teste`. O `make seed` continua existindo como
+   ferramenta de desenvolvimento.
 6. **Fuso do dragon.** O sistema está em UTC (`timedatectl` → `Etc/UTC`). Os
    containers eu coloquei em `America/Sao_Paulo`, então o log do Minecraft sai
    no horário de Brasília e o log do host sai em UTC. Se incomodar, dá para
@@ -404,11 +404,11 @@ make up          # subir
 make rebuild     # atualizar (rebuild da imagem + trocar o container)
 make down        # parar o painel (NÃO derruba os servidores de jogo)
 make logs        # acompanhar o log
-make estado      # estado do painel e dos jogos
+make status      # estado do painel e dos jogos
 make stats       # RAM de tudo
-make banco       # abrir o SQLite
-make teste       # testes
-make seed-limpar # tirar os dados de demonstração
+make db          # abrir o SQLite
+make test       # testes
+make seed-clear # tirar os dados de demonstração
 make capturas    # refazer os screenshots
 make exe         # gerar o .exe de Windows
 ```
@@ -431,18 +431,108 @@ Onde fica cada coisa:
 
 ## 9. Screenshots
 
-24 imagens em `docs/capturas/`, em claro, escuro e largura de celular:
+24 imagens em `docs/screenshots/`, em claro, escuro e largura de celular:
 
 ```
-01-entrada        primeira execução / login
-02-servidores     lista com os cartões e os botões
-03-servidor       detalhe: estado, jogadores, whitelist, configurações, logs, sessões
-04-jogadores      online agora, totais de 7 e 30 dias, histórico
-05-atividade      tudo que o controlador fez e por quê
-06-configuracoes  servidores, senha do painel, tokens, dados da máquina
-07-novo-servidor  escolha do template
-08-novo-preenchido  formulário gerado a partir do template
+01-signin         primeira execução / login
+02-servers        lista com os cartões e os botões
+03-server         detalhe: estado, jogadores, whitelist, configurações, logs, sessões
+04-players        online agora, totais de 7 e 30 dias, histórico
+05-activity       tudo que o controlador fez e por quê
+06-settings       servidores, senha do painel, tokens, dados da máquina
+07-new-server     escolha do template
+08-new-filled     formulário gerado a partir do template
 ```
 
-Refazer: `PAINEL_SENHA='...' make capturas` (chromium headless em container,
+Refazer: `PANEL_PASSWORD='...' make screenshots` (chromium headless em container,
 não instala nada no dragon).
+
+---
+
+## 10. Refatoração: código em inglês (23/11)
+
+Depois da fase 1 entregue, o Edu definiu o padrão do projeto e eu apliquei em
+todo o código. **Nada de comportamento mudou** — é o mesmo programa, outro
+idioma por dentro.
+
+- **Código todo em inglês**: pacotes (`gerente`→`manager`, `jogos`→`games`,
+  `modelo`→`model`, `opcoes`→`options`, `telas`→`screens`,
+  `componentes`→`components`), tipos, funções, variáveis, colunas do banco,
+  rotas da API, chaves de JSON e de log, alvos do Makefile e subcomandos do
+  binário (`servir`→`serve`, `semear`→`seed`, `--porta`→`--port`,
+  `--dados`→`--data`).
+- **Interface toda em português**, como antes: rótulo, botão, mensagem de
+  erro, MOTD, README e este relatório.
+- **709 comentários viraram ~12.** Sobreviveram só os que explicam um
+  *porquê* que o código não diz: a pegadinha do `STOP_DURATION` do itzg, o
+  motivo de não usar lazymc, o contexto que a escuta não pode herdar da
+  requisição HTTP, o porquê de o ambiente do template não ser copiado para o
+  banco. O resto virou seção de README.
+
+### Migração do banco
+
+As tabelas e colunas foram renomeadas (`servidores`→`servers`,
+`sessoes`→`sessions`, `eventos`→`events`, `ajustes`→`settings`, e todas as
+colunas), então o painel ganhou uma migração que roda sozinha na primeira
+abertura: estaciona as tabelas antigas, cria o esquema novo, copia linha por
+linha, traduz os valores de enum (`no_ar`→`running`, `ligado`→`started`,
+`operar`→`operate`) e o JSON da coluna `demo`, apaga as tabelas antigas e
+grava `PRAGMA user_version = 1`.
+
+Rodei no banco de produção, com backup antes. Contagens idênticas:
+
+```
+                 antes    depois
+servidores        5   →   5   servers
+sessoes          85   →  85   sessions
+eventos         198   → 198   events
+ajustes           1   →   1   settings
+tokens            1   →   1   tokens
+sessões abertas   3   →   3
+
+tabelas depois: events, servers, sessions, settings, tokens   (nenhuma antiga sobrou)
+user_version:   1
+```
+
+O JSON de demonstração também foi convertido:
+`{"ativo":true,"estado":"no_ar",...}` → `{"active":true,"state":"running",...}`.
+
+Tem teste para isso (`TestMigrationKeepsEverything`): ele monta um banco com o
+esquema antigo, abre com o novo e confere linha por linha — inclusive que o
+texto em português dos detalhes de evento **não** foi traduzido junto, porque
+aquilo é conteúdo, não enum. Foi esse teste que pegou a chave `senha_hash`,
+que eu tinha esquecido de renomear para `password_hash`.
+
+### O que os testes pegaram
+
+Quatro regressões que só apareceram rodando, não compilando:
+
+1. **O painel ficava em "carregando…" para sempre.** O Go passou a mandar
+   `event: state` no SSE e o frontend ainda escutava `estado`.
+2. **`?limit=` era ignorado**: o handler ainda lia `limite` da query string.
+3. **Textos de interface contaminados** pela renomeação automática ("Novo
+   server", "Trocar password", "signOut", "follow o fim"). Varri tudo e
+   devolvi para o português.
+4. **O script de screenshots** apontava para as rotas antigas (`/novo`,
+   `/servidor/:id`).
+
+### Depois da refatoração
+
+- `make check` limpo: gofmt, `go vet`, `tsc` e todos os testes.
+- Painel reconstruído, `healthy` na 8099, as 8 telas abrindo (24 screenshots
+  refeitos em claro, escuro e celular).
+- Minecraft de teste ligado e desligado pelo painel, com o RCON respondendo,
+  o MOTD de "dormindo" no gateway, o login fora da whitelist recusado sem
+  ligar nada, e o desligamento salvando o mundo direito (`All dimensions are
+  saved`, exit 0).
+- **Dados de demonstração removidos** do painel que está no ar, a pedido do
+  Edu: sobrou só o `Minecraft de Teste`, zero sessão fictícia, zero jogador
+  fictício. O comando continua existindo como ferramenta de desenvolvimento,
+  com aviso no README para não rodar em produção.
+
+### Uma decisão que é do Edu
+
+O projeto agora abre mão da convenção de doc comment do Go (aquele
+`// Foo faz ...` em cada símbolo exportado, que alimenta o `go doc`). Foi
+consequência direta da regra "sem comentários", e deliberada — se ele quiser
+os doc comments de volta nos símbolos exportados, é só dizer.

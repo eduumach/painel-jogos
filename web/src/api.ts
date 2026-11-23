@@ -1,224 +1,221 @@
-// Tipos e chamadas da API do controlador. Os nomes dos campos são os mesmos
-// do JSON que o Go manda, em português, para não ter tradução no meio.
 
-export type EstadoServidor = "parado" | "subindo" | "no_ar" | "parando";
-export type Acao = "ligar" | "parar" | "reiniciar" | "recriar";
+export type ServerState = "stopped" | "starting" | "running" | "stopping";
+export type Action = "start" | "stop" | "restart" | "recreate";
 
-export interface Servidor {
+export interface Server {
   id: string;
-  nome: string;
+  name: string;
   template: string;
-  jogo: string;
-  estado: EstadoServidor;
-  acao: string;
-  erro?: string;
+  game: string;
+  state: ServerState;
+  action: string;
+  error?: string;
   demo: boolean;
-  container_existe: boolean;
-  uptime_seg: number;
-  mem_mb: number;
-  jogadores: string[];
-  max_jogadores: number;
-  vazio_ha_seg: number;
-  carencia_restante_seg: number;
-  sempre_ligado: boolean;
-  minutos_inatividade: number;
-  minutos_carencia: number;
-  porta_jogo: number;
-  porta_publicada: boolean;
+  container_exists: boolean;
+  uptime_seconds: number;
+  memory_mb: number;
+  players: string[];
+  max_players: number;
+  empty_for_seconds: number;
+  grace_left_seconds: number;
+  always_on: boolean;
+  idle_minutes: number;
+  grace_minutes: number;
+  game_port: number;
+  port_published: boolean;
   wake_on_connect: boolean;
-  motd_dormindo: string;
+  sleeping_motd: string;
   whitelist: string[];
-  imagem: string;
-  pasta_dados: string;
-  memoria: string;
+  image: string;
+  data_dir: string;
+  memory: string;
   env: Record<string, string>;
-  criado_em: number;
+  created_at: number;
 }
 
-export interface Sistema {
+export interface SystemInfo {
   host_ram_total_mb: number;
-  host_ram_livre_mb: number;
-  servidores_total: number;
-  servidores_no_ar: number;
-  jogadores_online: number;
-  controlador_rss_mb: number;
-  controlador_goroutines: number;
-  docker_versao: string;
-  porta_painel: number;
-  pasta_dados: string;
-  rede_docker: string;
-  porta_jogo_min: number;
-  porta_jogo_max: number;
-  sistema: string;
-  versao: string;
+  host_ram_free_mb: number;
+  servers_total: number;
+  servers_running: number;
+  players_online: number;
+  controller_rss_mb: number;
+  controller_goroutines: number;
+  docker_version: string;
+  panel_port: number;
+  data_dir: string;
+  docker_network: string;
+  game_port_min: number;
+  game_port_max: number;
+  system: string;
+  version: string;
 }
 
-export interface Sessao {
+export interface Session {
   id: number;
-  servidor: string;
-  jogador: string;
-  entrou_em: number;
-  saiu_em: number | null;
-  duracao_s: number;
-  aberta: boolean;
-  fim_motivo?: string;
+  server: string;
+  player: string;
+  joined_at: number;
+  left_at: number | null;
+  duration_s: number;
+  open: boolean;
+  end_reason?: string;
 }
 
 export interface Total {
-  Jogador: string;
-  Sessoes: number;
-  Segundos: number;
+  Player: string;
+  Sessions: number;
+  Seconds: number;
 }
 
-export interface Evento {
+export interface Event {
   id: number;
-  servidor: string;
-  tipo: string;
-  detalhe: string;
-  criado_em: number;
+  server: string;
+  kind: string;
+  detail: string;
+  created_at: number;
 }
 
-export interface Estado {
-  servidores: Servidor[];
-  sistema: Sistema;
-  em: number;
+export interface AppState {
+  servers: Server[];
+  system: SystemInfo;
+  at: number;
 }
 
-export interface Campo {
-  chave: string;
-  rotulo: string;
-  tipo: "texto" | "numero" | "opcao" | "booleano";
-  ajuda?: string;
-  padrao?: string;
-  opcoes?: string[];
-  obrigatorio: boolean;
+export interface TemplateField {
+  key: string;
+  label: string;
+  type: "text" | "number" | "choice" | "bool";
+  help?: string;
+  default?: string;
+  options?: string[];
+  required: boolean;
   min?: number;
   max?: number;
   env?: string;
-  atributo?: string;
+  attribute?: string;
 }
 
 export interface Template {
   id: string;
-  nome: string;
-  descricao: string;
-  motor: string;
-  imagem: string;
-  porta_interna: number;
-  porta_sugerida: number;
-  descoberta_jogadores: string[];
+  name: string;
+  description: string;
+  engine: string;
+  image: string;
+  internal_port: number;
+  suggested_port: number;
+  player_discovery: string[];
   wake_on_connect: boolean;
-  presets_memoria: string[];
-  minutos_inatividade_padrao: number;
-  campos: Campo[];
+  memory_presets: string[];
+  default_idle_minutes: number;
+  fields: TemplateField[];
 }
 
-export interface Eu {
-  configurado: boolean;
-  autenticado: boolean;
-  pode_configurar: boolean;
-  versao: string;
+export interface Me {
+  configured: boolean;
+  authenticated: boolean;
+  can_setup: boolean;
+  version: string;
 }
 
-/** ErroAPI carrega o status HTTP para a tela saber o que aconteceu. */
-export class ErroAPI extends Error {
+export class ApiError extends Error {
   status: number;
-  constructor(status: number, mensagem: string) {
-    super(mensagem);
+  constructor(status: number, message: string) {
+    super(message);
     this.status = status;
   }
 }
 
-async function pedir<T>(caminho: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(caminho, {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(path, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
-  const texto = await r.text();
-  let corpo: unknown = {};
+  const text = await r.text();
+  let bodyOf: unknown = {};
   try {
-    corpo = texto ? JSON.parse(texto) : {};
+    bodyOf = text ? JSON.parse(text) : {};
   } catch {
-    corpo = { erro: texto.slice(0, 200) };
+    bodyOf = { error: text.slice(0, 200) };
   }
   if (!r.ok) {
-    const erro = (corpo as { erro?: string })?.erro ?? `HTTP ${r.status}`;
-    throw new ErroAPI(r.status, erro);
+    const error = (bodyOf as { error?: string })?.error ?? `HTTP ${r.status}`;
+    throw new ApiError(r.status, error);
   }
-  return corpo as T;
+  return bodyOf as T;
 }
 
-const corpo = (v: unknown) => ({ body: JSON.stringify(v) });
+const bodyOf = (v: unknown) => ({ body: JSON.stringify(v) });
 
 export const api = {
-  eu: () => pedir<Eu>("/api/eu"),
+  me: () => request<Me>("/api/me"),
 
-  configurar: (senha: string) =>
-    pedir<{ ok: boolean }>("/api/configurar", { method: "POST", ...corpo({ senha }) }),
+  setup: (password: string) =>
+    request<{ ok: boolean }>("/api/setup", { method: "POST", ...bodyOf({ password }) }),
 
-  entrar: (senha: string) =>
-    pedir<{ ok: boolean }>("/api/login", { method: "POST", ...corpo({ senha }) }),
+  signIn: (password: string) =>
+    request<{ ok: boolean }>("/api/login", { method: "POST", ...bodyOf({ password }) }),
 
-  sair: () => pedir<{ ok: boolean }>("/api/sair", { method: "POST" }),
+  signOut: () => request<{ ok: boolean }>("/api/logout", { method: "POST" }),
 
-  trocarSenha: (senha_atual: string, senha: string) =>
-    pedir<{ ok: boolean }>("/api/senha", {
+  changePassword: (current_password: string, password: string) =>
+    request<{ ok: boolean }>("/api/password", {
       method: "POST",
-      ...corpo({ senha_atual, senha }),
+      ...bodyOf({ current_password, password }),
     }),
 
   templates: () =>
-    pedir<{ templates: Template[]; porta_jogo_min: number; porta_jogo_max: number }>(
+    request<{ templates: Template[]; game_port_min: number; game_port_max: number }>(
       "/api/templates",
     ),
 
-  criarServidor: (template: string, id: string, respostas: Record<string, string>) =>
-    pedir<Servidor>("/api/servidores", {
+  createServer: (template: string, id: string, answers: Record<string, string>) =>
+    request<Server>("/api/servers", {
       method: "POST",
-      ...corpo({ template, id, respostas }),
+      ...bodyOf({ template, id, answers }),
     }),
 
-  servidores: () => pedir<Servidor[]>("/api/servidores"),
+  servers: () => request<Server[]>("/api/servers"),
 
-  servidor: (id: string) => pedir<Servidor>(`/api/servidores/${id}`),
+  server: (id: string) => request<Server>(`/api/servers/${id}`),
 
-  editarServidor: (id: string, mudanca: Partial<Servidor> & { env?: Record<string, string> }) =>
-    pedir<{ servidor: Servidor; precisa_recriar: boolean }>(`/api/servidores/${id}`, {
+  updateServer: (id: string, mudanca: Partial<Server> & { env?: Record<string, string> }) =>
+    request<{ server: Server; needs_recreate: boolean }>(`/api/servers/${id}`, {
       method: "PATCH",
-      ...corpo(mudanca),
+      ...bodyOf(mudanca),
     }),
 
-  removerServidor: (id: string) =>
-    pedir<{ ok: boolean; pasta_dados_mantida: string }>(`/api/servidores/${id}`, {
+  deleteServer: (id: string) =>
+    request<{ ok: boolean; pasta_dados_mantida: string }>(`/api/servers/${id}`, {
       method: "DELETE",
     }),
 
-  acao: (id: string, acao: Acao) =>
-    pedir<Servidor>(`/api/servidores/${id}/${acao}`, { method: "POST" }),
+  action: (id: string, action: Action) =>
+    request<Server>(`/api/servers/${id}/${action}`, { method: "POST" }),
 
-  rconSenha: (id: string) =>
-    pedir<{ rcon_senha: string }>(`/api/servidores/${id}/rcon-senha`),
+  rconPassword: (id: string) =>
+    request<{ rcon_password: string }>(`/api/servers/${id}/rcon-password`),
 
-  logs: (id: string, linhas = 300) =>
-    pedir<{ linhas: string[]; aviso?: string }>(
-      `/api/servidores/${id}/logs?linhas=${linhas}`,
+  logs: (id: string, lines = 300) =>
+    request<{ lines: string[]; warning?: string }>(
+      `/api/servers/${id}/logs?lines=${lines}`,
     ),
 
-  sessoesDoServidor: (id: string, limite = 100) =>
-    pedir<{ sessoes: Sessao[] }>(`/api/servidores/${id}/sessoes?limite=${limite}`),
+  serverSessions: (id: string, limit = 100) =>
+    request<{ sessions: Session[] }>(`/api/servers/${id}/sessions?limit=${limit}`),
 
-  jogadores: () =>
-    pedir<{
-      online: Sessao[] | null;
-      historico: Sessao[] | null;
-      totais_7: Total[] | null;
-      totais_30: Total[] | null;
-    }>("/api/jogadores"),
+  players: () =>
+    request<{
+      online: Session[] | null;
+      history: Session[] | null;
+      totals_7: Total[] | null;
+      totals_30: Total[] | null;
+    }>("/api/players"),
 
-  eventos: (servidor?: string, limite = 120) =>
-    pedir<{ eventos: Evento[] | null }>(
-      `/api/eventos?limite=${limite}${servidor ? `&servidor=${servidor}` : ""}`,
+  events: (server?: string, limit = 120) =>
+    request<{ events: Event[] | null }>(
+      `/api/events?limit=${limit}${server ? `&server=${server}` : ""}`,
     ),
 
-  sistema: () => pedir<Sistema>("/api/sistema"),
+  system: () => request<SystemInfo>("/api/system"),
 };

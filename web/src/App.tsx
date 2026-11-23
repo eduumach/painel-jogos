@@ -1,43 +1,42 @@
 import { useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { api, type Eu } from "./api";
-import { useEstado, useRelogio } from "./estado";
-import { Layout } from "./componentes/Layout";
-import { Entrada } from "./telas/Entrada";
-import { Inicio } from "./telas/Inicio";
-import { NovoServidor } from "./telas/NovoServidor";
-import { TelaServidor } from "./telas/Servidor";
-import { Jogadores } from "./telas/Jogadores";
-import { Atividade } from "./telas/Atividade";
-import { Configuracoes } from "./telas/Configuracoes";
-import { Vazio } from "./componentes/base";
+import { api, type Me } from "./api";
+import { useAppState, useClock } from "./state";
+import { Layout } from "./components/Layout";
+import { SignIn } from "./screens/SignIn";
+import { Home } from "./screens/Home";
+import { NewServer } from "./screens/NewServer";
+import { ServerDetail } from "./screens/ServerDetail";
+import { Players } from "./screens/Players";
+import { Activity } from "./screens/Activity";
+import { Settings } from "./screens/Settings";
+import { Empty } from "./components/base";
 
 export function App() {
-  const [eu, setEu] = useState<Eu | null>(null);
+  const [me, setEu] = useState<Me | null>(null);
 
-  const conferir = useCallback(async () => {
+  const refreshMe = useCallback(async () => {
     try {
-      setEu(await api.eu());
+      setEu(await api.me());
     } catch {
-      setEu({ configurado: false, autenticado: false, pode_configurar: false, versao: "?" });
+      setEu({ configured: false, authenticated: false, can_setup: false, version: "?" });
     }
   }, []);
 
   useEffect(() => {
-    conferir();
-  }, [conferir]);
+    refreshMe();
+  }, [refreshMe]);
 
-  const dentro = eu?.autenticado === true;
-  const { estado, conexao, expirou, recarregar } = useEstado(dentro);
-  // Faz o uptime e o "vazio há" andarem entre eventos do SSE.
-  useRelogio(dentro);
+  const signedIn = me?.authenticated === true;
+  const { state, connection, expired, reload } = useAppState(signedIn);
+  useClock(signedIn);
 
   useEffect(() => {
-    if (expirou) conferir();
-  }, [expirou, conferir]);
+    if (expired) refreshMe();
+  }, [expired, refreshMe]);
 
-  if (!eu) return <div className="min-h-dvh bg-fundo" />;
-  if (!dentro) return <Entrada eu={eu} aoEntrar={conferir} />;
+  if (!me) return <div className="min-h-dvh bg-fundo" />;
+  if (!signedIn) return <SignIn me={me} onSignedIn={refreshMe} />;
 
   return (
     <BrowserRouter>
@@ -45,25 +44,25 @@ export function App() {
         <Route
           element={
             <Layout
-              sistema={estado?.sistema}
-              conexao={conexao}
-              aoSair={conferir}
+              system={state?.system}
+              connection={connection}
+              onSignOut={refreshMe}
             />
           }
         >
-          <Route index element={<Inicio estado={estado} recarregar={recarregar} />} />
-          <Route path="novo" element={<NovoServidor />} />
+          <Route index element={<Home state={state} reload={reload} />} />
+          <Route path="new" element={<NewServer />} />
           <Route
-            path="servidor/:id"
-            element={<TelaServidor estado={estado} recarregar={recarregar} />}
+            path="server/:id"
+            element={<ServerDetail state={state} reload={reload} />}
           />
-          <Route path="jogadores" element={<Jogadores />} />
-          <Route path="atividade" element={<Atividade />} />
+          <Route path="players" element={<Players />} />
+          <Route path="activity" element={<Activity />} />
           <Route
-            path="configuracoes"
-            element={<Configuracoes estado={estado} recarregar={recarregar} />}
+            path="settings"
+            element={<Settings state={state} reload={reload} />}
           />
-          <Route path="*" element={<Vazio>Página não encontrada.</Vazio>} />
+          <Route path="*" element={<Empty>Página não encontrada.</Empty>} />
         </Route>
       </Routes>
     </BrowserRouter>

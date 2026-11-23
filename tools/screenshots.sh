@@ -1,0 +1,37 @@
+#!/bin/sh
+# Tira screenshots de todas as telas do painel (claro, escuro e celular).
+#
+#   ./tools/screenshots.sh
+#
+# Precisa do painel no ar e da senha dele:
+#   PANEL_PASSWORD='...' ./tools/screenshots.sh
+set -eu
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+OUT_DIR=${OUT_DIR:-$ROOT/docs/screenshots}
+URL=${PANEL_URL:-http://127.0.0.1:8099}
+PASSWORD=${PANEL_PASSWORD:-}
+
+if [ -z "$PASSWORD" ]; then
+  printf 'senha do painel: '
+  stty -echo 2>/dev/null || true
+  read -r PASSWORD
+  stty echo 2>/dev/null || true
+  echo
+fi
+
+mkdir -p "$OUT_DIR"
+echo "construindo a imagem do chromium headless (só na primeira vez)…"
+docker build -q -t painel-screenshots "$ROOT/tools/screenshots" >/dev/null
+
+echo "capturando de $URL para $OUT_DIR"
+docker run --rm \
+  --network host \
+  -e PANEL_URL="$URL" \
+  -e PANEL_PASSWORD="$PASSWORD" \
+  -e OUT_DIR=/capturas \
+  -e TZ="${TZ:-America/Sao_Paulo}" \
+  -v "$OUT_DIR:/capturas" \
+  painel-screenshots
+
+ls -1 "$OUT_DIR"

@@ -9,83 +9,80 @@ import (
 )
 
 type tokenJSON struct {
-	ID       int64  `json:"id"`
-	Nome     string `json:"nome"`
-	Prefixo  string `json:"prefixo"`
-	Escopo   string `json:"escopo"`
-	CriadoEm int64  `json:"criado_em"`
-	UsadoEm  *int64 `json:"usado_em"`
-	Revogado bool   `json:"revogado"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Prefix    string `json:"prefix"`
+	Scope     string `json:"scope"`
+	CreatedAt int64  `json:"created_at"`
+	UsedAt    *int64 `json:"used_at"`
+	Revoked   bool   `json:"revoked"`
 }
 
-func paraTokenJSON(t store.Token) tokenJSON {
+func tokenToJSON(t store.Token) tokenJSON {
 	j := tokenJSON{
-		ID: t.ID, Nome: t.Nome, Prefixo: t.Prefixo, Escopo: t.Escopo,
-		CriadoEm: t.CriadoEm.Unix(), Revogado: t.Revogado,
+		ID: t.ID, Name: t.Name, Prefix: t.Prefix, Scope: t.Scope,
+		CreatedAt: t.CreatedAt.Unix(), Revoked: t.Revoked,
 	}
-	if t.UsadoEm != nil {
-		u := t.UsadoEm.Unix()
-		j.UsadoEm = &u
+	if t.UsedAt != nil {
+		u := t.UsedAt.Unix()
+		j.UsedAt = &u
 	}
 	return j
 }
 
-func (s *Servidor) getTokens(w http.ResponseWriter, r *http.Request) {
+func (s *Server) getTokens(w http.ResponseWriter, r *http.Request) {
 	ts, err := s.g.Store().Tokens()
 	if err != nil {
-		responderErro(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	out := make([]tokenJSON, 0, len(ts))
 	for _, t := range ts {
-		out = append(out, paraTokenJSON(t))
+		out = append(out, tokenToJSON(t))
 	}
-	responderJSON(w, http.StatusOK, map[string]any{
-		"tokens":  out,
-		"escopos": []string{store.EscopoLer, store.EscopoOperar, store.EscopoAdministrar},
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tokens": out,
+		"scopes": []string{store.ScopeRead, store.ScopeOperate, store.ScopeAdmin},
 	})
 }
 
-type pedidoToken struct {
-	Nome   string `json:"nome"`
-	Escopo string `json:"escopo"`
+type tokenRequest struct {
+	Name  string `json:"name"`
+	Scope string `json:"scope"`
 }
 
-// postToken cria um token. O valor em claro volta UMA vez: depois disso só
-// existe o hash no banco.
-func (s *Servidor) postToken(w http.ResponseWriter, r *http.Request) {
-	var p pedidoToken
-	if err := lerCorpo(w, r, &p); err != nil {
-		responderErro(w, http.StatusBadRequest, "corpo inválido")
+func (s *Server) postToken(w http.ResponseWriter, r *http.Request) {
+	var p tokenRequest
+	if err := readBody(w, r, &p); err != nil {
+		writeError(w, http.StatusBadRequest, "corpo inválido")
 		return
 	}
-	if p.Escopo == "" {
-		p.Escopo = store.EscopoLer
+	if p.Scope == "" {
+		p.Scope = store.ScopeRead
 	}
-	t, claro, err := s.g.Store().CriarToken(p.Nome, p.Escopo)
+	t, claro, err := s.g.Store().CreateToken(p.Name, p.Scope)
 	if err != nil {
-		responderErro(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.g.Store().Evento("", "token_criado", t.Nome+" (escopo "+t.Escopo+")")
-	responderJSON(w, http.StatusCreated, map[string]any{
-		"token": paraTokenJSON(t),
-		// Única vez que isso aparece.
-		"valor": claro,
-		"aviso": "guarde este valor agora: ele não aparece de novo",
+	_ = s.g.Store().LogEvent("", "token_criado", t.Name+" (escopo "+t.Scope+")")
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"token":   tokenToJSON(t),
+		"value":   claro,
+		"warning": "guarde este valor agora: ele não aparece de novo",
 	})
 }
 
-func (s *Servidor) deleteToken(w http.ResponseWriter, r *http.Request) {
+func (s *Server) deleteToken(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		responderErro(w, http.StatusBadRequest, "id inválido")
+		writeError(w, http.StatusBadRequest, "id inválido")
 		return
 	}
-	if err := s.g.Store().RevogarToken(id); err != nil {
-		responderErro(w, http.StatusBadRequest, err.Error())
+	if err := s.g.Store().RevokeToken(id); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_ = s.g.Store().Evento("", "token_revogado", "token "+strconv.FormatInt(id, 10))
-	responderJSON(w, http.StatusOK, map[string]any{"ok": true, "em": time.Now().Unix()})
+	_ = s.g.Store().LogEvent("", "token_revogado", "token "+strconv.FormatInt(id, 10))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "at": time.Now().Unix()})
 }

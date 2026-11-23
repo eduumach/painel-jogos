@@ -1,11 +1,3 @@
-// Package templates lê os templates de jogo, que são DADOS e não código: um
-// arquivo TOML por jogo, embutido no binário.
-//
-// Acrescentar um jogo novo é acrescentar um arquivo aqui. O que ainda precisa
-// de Go é o "motor" — o pedaço que sabe falar o protocolo daquele jogo
-// (RCON, A2S, acordar ao conectar). Hoje só existe o motor "minecraft"; um
-// template que peça outro motor é recusado com mensagem clara, em vez de
-// subir um servidor que o painel não sabe acompanhar.
 package templates
 
 import (
@@ -21,83 +13,73 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"painel-jogos/internal/dockersvc"
-	"painel-jogos/internal/modelo"
+	"painel-jogos/internal/model"
 )
 
-//go:embed dados/*.toml
-var arquivos embed.FS
+//go:embed data/*.toml
+var files embed.FS
 
-// Volume é um bind do host para dentro do container.
-// `{dados}` em Origem é substituído pela pasta do servidor no host.
 type Volume struct {
-	Origem  string `toml:"origem"  json:"origem"`
-	Destino string `toml:"destino" json:"destino"`
-	Leitura bool   `toml:"somente_leitura" json:"somente_leitura"`
+	Source   string `toml:"source"  json:"source"`
+	Target   string `toml:"target" json:"target"`
+	ReadOnly bool   `toml:"read_only" json:"read_only"`
 }
 
-// Campo é uma pergunta que o painel faz a quem está criando o servidor.
-type Campo struct {
-	Chave       string   `toml:"chave"       json:"chave"`
-	Rotulo      string   `toml:"rotulo"      json:"rotulo"`
-	Tipo        string   `toml:"tipo"        json:"tipo"` // texto, numero, opcao, booleano
-	Ajuda       string   `toml:"ajuda"       json:"ajuda,omitempty"`
-	Padrao      string   `toml:"padrao"      json:"padrao,omitempty"`
-	Opcoes      []string `toml:"opcoes"      json:"opcoes,omitempty"`
-	Obrigatorio bool     `toml:"obrigatorio" json:"obrigatorio"`
-	Min         int      `toml:"min"         json:"min,omitempty"`
-	Max         int      `toml:"max"         json:"max,omitempty"`
+type Field struct {
+	Key      string   `toml:"key"       json:"key"`
+	Label    string   `toml:"label"      json:"label"`
+	Type     string   `toml:"type"        json:"type"`
+	Help     string   `toml:"help"       json:"help,omitempty"`
+	Default  string   `toml:"default"      json:"default,omitempty"`
+	Options  []string `toml:"options"      json:"options,omitempty"`
+	Required bool     `toml:"required" json:"required"`
+	Min      int      `toml:"min"         json:"min,omitempty"`
+	Max      int      `toml:"max"         json:"max,omitempty"`
 
-	// Para onde a resposta vai. Exatamente um dos dois:
-	//   Env      -> variável de ambiente do container
-	//   Atributo -> campo do próprio servidor (nome, memoria, porta_jogo, ...)
-	Env      string `toml:"env"      json:"env,omitempty"`
-	Atributo string `toml:"atributo" json:"atributo,omitempty"`
+	Env       string `toml:"env"      json:"env,omitempty"`
+	Attribute string `toml:"attribute" json:"attribute,omitempty"`
 }
 
-// Template descreve um jogo: como é o container dele e o que perguntar.
 type Template struct {
-	ID        string `toml:"id"        json:"id"`
-	Nome      string `toml:"nome"      json:"nome"`
-	Descricao string `toml:"descricao" json:"descricao"`
+	ID          string `toml:"id"        json:"id"`
+	Name        string `toml:"name"      json:"name"`
+	Description string `toml:"description" json:"description"`
 
-	// Motor é o driver Go que sabe falar com este jogo.
-	Motor string `toml:"motor" json:"motor"`
+	Engine string `toml:"engine" json:"engine"`
 
-	Imagem        string `toml:"imagem"         json:"imagem"`
-	PortaInterna  int    `toml:"porta_interna"  json:"porta_interna"`
-	PortaSugerida int    `toml:"porta_sugerida" json:"porta_sugerida"`
+	Image         string `toml:"image"         json:"image"`
+	InternalPort  int    `toml:"internal_port"  json:"internal_port"`
+	SuggestedPort int    `toml:"suggested_port" json:"suggested_port"`
 	TTY           bool   `toml:"tty"            json:"tty"`
 
-	// Como o painel descobre quem está jogando: rcon, log, a2s...
-	// É informativo para a tela; quem implementa é o motor.
-	DescobertaJogadores []string `toml:"descoberta_jogadores" json:"descoberta_jogadores"`
+	PlayerDiscovery []string `toml:"player_discovery" json:"player_discovery"`
 
 	WakeOnConnect   bool `toml:"wake_on_connect"  json:"wake_on_connect"`
-	RconPortaPadrao int  `toml:"rcon_porta_padrao" json:"rcon_porta_padrao"`
+	DefaultRconPort int  `toml:"default_rcon_port" json:"default_rcon_port"`
 
-	PresetsMemoria []string `toml:"presets_memoria" json:"presets_memoria"`
+	MemoryPresets []string `toml:"memory_presets" json:"memory_presets"`
 
-	MinutosInatividadePadrao int `toml:"minutos_inatividade_padrao" json:"minutos_inatividade_padrao"`
-	MinutosCarenciaPadrao    int `toml:"minutos_carencia_padrao"    json:"minutos_carencia_padrao"`
+	DefaultIdleMinutes  int `toml:"default_idle_minutes" json:"default_idle_minutes"`
+	DefaultGraceMinutes int `toml:"default_grace_minutes"    json:"default_grace_minutes"`
 
 	Volumes []Volume          `toml:"volume" json:"volumes"`
 	Env     map[string]string `toml:"env"    json:"env"`
-	Campos  []Campo           `toml:"campo"  json:"campos"`
+	Fields  []Field           `toml:"field"  json:"fields"`
 }
 
-var registro map[string]Template
+var registry map[string]Template
 
 func init() {
-	registro = map[string]Template{}
-	entradas, err := fs.ReadDir(arquivos, "dados")
+	registry = map[string]Template{}
+	entries, err := fs.ReadDir(files, "data")
 	if err != nil {
-		panic("templates: não consegui ler os arquivos embutidos: " + err.Error())
+		panic("templates: não consegui ler os files embutidos: " + err.Error())
 	}
-	for _, e := range entradas {
+	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".toml" {
 			continue
 		}
-		b, err := arquivos.ReadFile(path.Join("dados", e.Name()))
+		b, err := files.ReadFile(path.Join("data", e.Name()))
 		if err != nil {
 			panic("templates: " + e.Name() + ": " + err.Error())
 		}
@@ -108,173 +90,168 @@ func init() {
 		if t.ID == "" {
 			t.ID = strings.TrimSuffix(e.Name(), ".toml")
 		}
-		if err := t.validar(); err != nil {
+		if err := t.validate(); err != nil {
 			panic("templates: " + e.Name() + ": " + err.Error())
 		}
-		registro[t.ID] = t
+		registry[t.ID] = t
 	}
 }
 
-func (t Template) validar() error {
-	if t.Nome == "" {
+func (t Template) validate() error {
+	if t.Name == "" {
 		return fmt.Errorf("falta `nome`")
 	}
-	if t.Motor == "" {
+	if t.Engine == "" {
 		return fmt.Errorf("falta `motor`")
 	}
-	if t.Imagem == "" {
+	if t.Image == "" {
 		return fmt.Errorf("falta `imagem`")
 	}
-	if t.PortaInterna == 0 {
+	if t.InternalPort == 0 {
 		return fmt.Errorf("falta `porta_interna`")
 	}
-	for _, c := range t.Campos {
-		if c.Chave == "" {
+	for _, c := range t.Fields {
+		if c.Key == "" {
 			return fmt.Errorf("campo sem `chave`")
 		}
-		switch c.Tipo {
-		case "texto", "numero", "opcao", "booleano":
+		switch c.Type {
+		case "text", "number", "choice", "bool":
 		default:
-			return fmt.Errorf("campo %q: tipo %q desconhecido", c.Chave, c.Tipo)
+			return fmt.Errorf("campo %q: tipo %q desconhecido", c.Key, c.Type)
 		}
-		if c.Env == "" && c.Atributo == "" {
-			return fmt.Errorf("campo %q: precisa de `env` ou `atributo`", c.Chave)
+		if c.Env == "" && c.Attribute == "" {
+			return fmt.Errorf("campo %q: precisa de `env` ou `attribute`", c.Key)
 		}
-		if c.Env != "" && c.Atributo != "" {
-			return fmt.Errorf("campo %q: use `env` ou `atributo`, não os dois", c.Chave)
+		if c.Env != "" && c.Attribute != "" {
+			return fmt.Errorf("campo %q: use `env` ou `attribute`, não os dois", c.Key)
 		}
-		if c.Tipo == "opcao" && len(c.Opcoes) == 0 {
-			return fmt.Errorf("campo %q: tipo opcao sem `opcoes`", c.Chave)
+		if c.Type == "choice" && len(c.Options) == 0 {
+			return fmt.Errorf("campo %q: tipo opcao sem `opcoes`", c.Key)
 		}
 	}
 	return nil
 }
 
-// Todos devolve os templates, em ordem de nome.
-func Todos() []Template {
-	out := make([]Template, 0, len(registro))
-	for _, t := range registro {
+func All() []Template {
+	out := make([]Template, 0, len(registry))
+	for _, t := range registry {
 		out = append(out, t)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Nome < out[j].Nome })
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
-// Buscar devolve um template por id.
-func Buscar(id string) (Template, bool) {
-	t, ok := registro[id]
+func Find(id string) (Template, bool) {
+	t, ok := registry[id]
 	return t, ok
 }
 
-// Aplicar monta um servidor a partir do template e das respostas do usuário.
-// `raizDados` é a pasta no HOST onde as pastas de dados são criadas.
-func (t Template) Aplicar(id string, respostas map[string]string, raizDados string) (modelo.Servidor, error) {
-	s := modelo.Servidor{
-		ID:                 id,
-		Template:           t.ID,
-		Imagem:             t.Imagem,
-		PastaDados:         path.Join(raizDados, id),
-		PortaJogo:          t.PortaSugerida,
-		RconPorta:          t.RconPortaPadrao,
-		WakeOnConnect:      t.WakeOnConnect,
-		MinutosInatividade: t.MinutosInatividadePadrao,
-		MinutosCarencia:    t.MinutosCarenciaPadrao,
-		// Env guarda SÓ as respostas do usuário. O ambiente fixo do jogo fica
-		// no template e é mesclado na hora de montar o container — assim uma
-		// correção no template passa a valer para os servidores que já
-		// existem, em vez de ficar presa numa cópia no banco.
-		Env: map[string]string{},
+// Apply fills a server from the template plus the user's answers. The fixed
+// environment is deliberately NOT copied into the server: it stays in the
+// template so a fix there reaches servers that already exist.
+func (t Template) Apply(id string, answers map[string]string, dataRoot string) (model.Server, error) {
+	s := model.Server{
+		ID:            id,
+		Template:      t.ID,
+		Image:         t.Image,
+		DataDir:       path.Join(dataRoot, id),
+		GamePort:      t.SuggestedPort,
+		RconPort:      t.DefaultRconPort,
+		WakeOnConnect: t.WakeOnConnect,
+		IdleMinutes:   t.DefaultIdleMinutes,
+		GraceMinutes:  t.DefaultGraceMinutes,
+		Env:           map[string]string{},
 	}
 
-	for _, c := range t.Campos {
-		valor, informado := respostas[c.Chave]
-		valor = strings.TrimSpace(valor)
-		if valor == "" {
-			if c.Obrigatorio && !informado {
-				return s, fmt.Errorf("falta o campo %q (%s)", c.Chave, c.Rotulo)
+	for _, c := range t.Fields {
+		value, provided := answers[c.Key]
+		value = strings.TrimSpace(value)
+		if value == "" {
+			if c.Required && !provided {
+				return s, fmt.Errorf("falta o campo %q (%s)", c.Key, c.Label)
 			}
-			valor = c.Padrao
+			value = c.Default
 		}
-		if valor == "" {
-			if c.Obrigatorio {
-				return s, fmt.Errorf("o campo %q (%s) não pode ficar vazio", c.Chave, c.Rotulo)
+		if value == "" {
+			if c.Required {
+				return s, fmt.Errorf("o campo %q (%s) não pode ficar vazio", c.Key, c.Label)
 			}
 			continue
 		}
-		if err := validarValor(c, valor); err != nil {
+		if err := validateValue(c, value); err != nil {
 			return s, err
 		}
 		if c.Env != "" {
-			s.Env[c.Env] = valor
+			s.Env[c.Env] = value
 			continue
 		}
-		if err := aplicarAtributo(&s, c.Atributo, valor); err != nil {
-			return s, fmt.Errorf("campo %q: %w", c.Chave, err)
+		if err := applyAttribute(&s, c.Attribute, value); err != nil {
+			return s, fmt.Errorf("campo %q: %w", c.Key, err)
 		}
 	}
 	return s, nil
 }
 
-func validarValor(c Campo, valor string) error {
-	switch c.Tipo {
-	case "numero":
-		n, err := strconv.Atoi(valor)
+func validateValue(c Field, value string) error {
+	switch c.Type {
+	case "number":
+		n, err := strconv.Atoi(value)
 		if err != nil {
-			return fmt.Errorf("campo %q (%s): %q não é um número", c.Chave, c.Rotulo, valor)
+			return fmt.Errorf("campo %q (%s): %q não é um número", c.Key, c.Label, value)
 		}
 		if c.Min != 0 && n < c.Min {
-			return fmt.Errorf("campo %q (%s): mínimo é %d", c.Chave, c.Rotulo, c.Min)
+			return fmt.Errorf("campo %q (%s): mínimo é %d", c.Key, c.Label, c.Min)
 		}
 		if c.Max != 0 && n > c.Max {
-			return fmt.Errorf("campo %q (%s): máximo é %d", c.Chave, c.Rotulo, c.Max)
+			return fmt.Errorf("campo %q (%s): máximo é %d", c.Key, c.Label, c.Max)
 		}
-	case "opcao":
-		for _, o := range c.Opcoes {
-			if o == valor {
+	case "choice":
+		for _, o := range c.Options {
+			if o == value {
 				return nil
 			}
 		}
 		return fmt.Errorf("campo %q (%s): %q não está entre as opções (%s)",
-			c.Chave, c.Rotulo, valor, strings.Join(c.Opcoes, ", "))
-	case "booleano":
-		if valor != "true" && valor != "false" {
-			return fmt.Errorf("campo %q (%s): use true ou false", c.Chave, c.Rotulo)
+			c.Key, c.Label, value, strings.Join(c.Options, ", "))
+	case "bool":
+		if value != "true" && value != "false" {
+			return fmt.Errorf("campo %q (%s): use true ou false", c.Key, c.Label)
 		}
 	}
 	return nil
 }
 
-func aplicarAtributo(s *modelo.Servidor, atributo, valor string) error {
-	inteiro := func() (int, error) { return strconv.Atoi(valor) }
-	switch atributo {
-	case "nome":
-		s.Nome = valor
-	case "memoria":
-		s.Memoria = valor
-	case "motd_dormindo":
-		s.MotdDormindo = valor
-	case "porta_jogo":
-		n, err := inteiro()
+func applyAttribute(s *model.Server, attribute, value string) error {
+	asInt := func() (int, error) { return strconv.Atoi(value) }
+	switch attribute {
+	case "name":
+		s.Name = value
+	case "memory":
+		s.Memory = value
+	case "sleeping_motd":
+		s.SleepingMOTD = value
+	case "game_port":
+		n, err := asInt()
 		if err != nil {
 			return err
 		}
-		s.PortaJogo = n
-	case "minutos_inatividade":
-		n, err := inteiro()
+		s.GamePort = n
+	case "idle_minutes":
+		n, err := asInt()
 		if err != nil {
 			return err
 		}
-		s.MinutosInatividade = n
-	case "minutos_carencia":
-		n, err := inteiro()
+		s.IdleMinutes = n
+	case "grace_minutes":
+		n, err := asInt()
 		if err != nil {
 			return err
 		}
-		s.MinutosCarencia = n
-	case "sempre_ligado":
-		s.SempreLigado = valor == "true"
+		s.GraceMinutes = n
+	case "always_on":
+		s.AlwaysOn = value == "true"
 	case "whitelist":
-		for _, n := range strings.FieldsFunc(valor, func(r rune) bool {
+		for _, n := range strings.FieldsFunc(value, func(r rune) bool {
 			return r == ',' || r == '\n' || r == ';'
 		}) {
 			if n = strings.TrimSpace(n); n != "" {
@@ -282,18 +259,16 @@ func aplicarAtributo(s *modelo.Servidor, atributo, valor string) error {
 			}
 		}
 	default:
-		return fmt.Errorf("atributo %q desconhecido", atributo)
+		return fmt.Errorf("attribute %q desconhecido", attribute)
 	}
 	return nil
 }
 
-// Binds monta a lista de binds do docker ("host:container") para um servidor.
-func (t Template) Binds(s modelo.Servidor) []string {
+func (t Template) Binds(s model.Server) []string {
 	out := make([]string, 0, len(t.Volumes))
 	for _, v := range t.Volumes {
-		origem := strings.ReplaceAll(v.Origem, "{dados}", s.PastaDados)
-		b := origem + ":" + v.Destino
-		if v.Leitura {
+		b := t.substitute(s, v.Source) + ":" + v.Target
+		if v.ReadOnly {
 			b += ":ro"
 		}
 		out = append(out, b)
@@ -301,40 +276,34 @@ func (t Template) Binds(s modelo.Servidor) []string {
 	return out
 }
 
-// substituir troca os marcadores do template pelos valores do servidor.
-// É isso que deixa o container ser descrito em dados: o template diz
-// RCON_PASSWORD = "{rcon_senha}" e quem resolve é aqui.
-func (t Template) substituir(s modelo.Servidor, v string) string {
+func (t Template) substitute(s model.Server, v string) string {
 	return strings.NewReplacer(
-		"{dados}", s.PastaDados,
+		"{data_dir}", s.DataDir,
 		"{id}", s.ID,
-		"{nome}", s.Nome,
-		"{memoria}", s.Memoria,
-		"{rcon_senha}", s.RconSenha,
-		"{rcon_porta}", strconv.Itoa(s.RconPorta),
-		"{porta_interna}", strconv.Itoa(t.PortaInterna),
+		"{name}", s.Name,
+		"{memory}", s.Memory,
+		"{rcon_password}", s.RconPassword,
+		"{rcon_port}", strconv.Itoa(s.RconPort),
+		"{internal_port}", strconv.Itoa(t.InternalPort),
 		"{whitelist}", strings.Join(s.Whitelist, ","),
 	).Replace(v)
 }
 
-// Spec monta o container do servidor. O painel não sabe nada de Minecraft
-// aqui: tudo vem do arquivo de template.
-func (t Template) Spec(s modelo.Servidor, rede string) dockersvc.Spec {
+func (t Template) Spec(s model.Server, network string) dockersvc.Spec {
 	env := map[string]string{}
 	for k, v := range t.Env {
-		env[k] = t.substituir(s, v)
+		env[k] = t.substitute(s, v)
 	}
-	// O que o usuário respondeu na criação (ou editou na config) manda.
 	for k, v := range s.Env {
-		env[k] = t.substituir(s, v)
+		env[k] = t.substitute(s, v)
 	}
 	return dockersvc.Spec{
-		Nome:   s.Container(),
-		Imagem: s.Imagem,
-		Env:    env,
-		Binds:  t.Binds(s),
-		Rede:   rede,
-		Rotulos: map[string]string{
+		Name:    s.ContainerName(),
+		Image:   s.Image,
+		Env:     env,
+		Binds:   t.Binds(s),
+		Network: network,
+		Labels: map[string]string{
 			"painel-jogos.servidor": s.ID,
 			"painel-jogos.template": t.ID,
 		},

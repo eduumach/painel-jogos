@@ -1,18 +1,14 @@
-# build do frontend: gerado no Dockerfile, não versionado
+# frontend build: produced by the Dockerfile, not versioned
 /internal/web/dist/*
 !/internal/web/dist/.gitkeep
 /web/node_modules/
 /web/dist/
+/web/*.tsbuildinfo
 
-# binário e dados locais
-/painel
+# binaries and local data
 /bin/
-/dados/
+/dist/
+/data/
 *.db
 *.db-shm
 *.db-wal
-
-# config com senha de verdade (o exemplo é versionado)
-/config.toml
-/dist/
-/web/*.tsbuildinfo

@@ -11,117 +11,93 @@ import (
 	"time"
 )
 
-// Tokens de API, para o que não é navegador: o servidor MCP, o cliente do
-// amigo, scripts. Guardamos só o hash — igual senha. O valor em claro
-// aparece uma vez, na criação, e nunca mais.
-const esquemaTokens = `
-CREATE TABLE IF NOT EXISTS tokens (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  nome       TEXT NOT NULL,
-  prefixo    TEXT NOT NULL,
-  hash       TEXT NOT NULL UNIQUE,
-  escopo     TEXT NOT NULL,
-  criado_em  INTEGER NOT NULL,
-  usado_em   INTEGER,
-  revogado_em INTEGER
-);
-CREATE INDEX IF NOT EXISTS idx_tokens_hash ON tokens(hash) WHERE revogado_em IS NULL;
-`
-
-// Escopos, do mais fraco para o mais forte.
 const (
-	EscopoLer         = "ler"
-	EscopoOperar      = "operar"
-	EscopoAdministrar = "administrar"
+	ScopeRead    = "read"
+	ScopeOperate = "operate"
+	ScopeAdmin   = "admin"
 )
 
-var forca = map[string]int{EscopoLer: 1, EscopoOperar: 2, EscopoAdministrar: 3}
+var scopeRank = map[string]int{ScopeRead: 1, ScopeOperate: 2, ScopeAdmin: 3}
 
-// EscopoValido diz se o escopo existe.
-func EscopoValido(e string) bool { _, ok := forca[e]; return ok }
+func ValidScope(s string) bool { _, ok := scopeRank[s]; return ok }
 
-// EscopoCobre diz se `tem` é suficiente para `precisa`.
-func EscopoCobre(tem, precisa string) bool { return forca[tem] >= forca[precisa] }
+func ScopeCovers(has, needs string) bool { return scopeRank[has] >= scopeRank[needs] }
 
-// Token é um token de API (sem o valor em claro).
 type Token struct {
-	ID       int64      `json:"id"`
-	Nome     string     `json:"nome"`
-	Prefixo  string     `json:"prefixo"`
-	Escopo   string     `json:"escopo"`
-	CriadoEm time.Time  `json:"-"`
-	UsadoEm  *time.Time `json:"-"`
-	Revogado bool       `json:"revogado"`
+	ID        int64
+	Name      string
+	Prefix    string
+	Scope     string
+	CreatedAt time.Time
+	UsedAt    *time.Time
+	Revoked   bool
 }
 
-const prefixoToken = "pj_"
+const tokenPrefix = "pj_"
 
-func hashToken(t string) string {
-	soma := sha256.Sum256([]byte(t))
-	return hex.EncodeToString(soma[:])
+func hashOf(plain string) string {
+	sum := sha256.Sum256([]byte(plain))
+	return hex.EncodeToString(sum[:])
 }
 
-// CriarToken gera um token novo e devolve o valor em claro — que só existe
-// nesse instante.
-func (s *Store) CriarToken(nome, escopo string) (Token, string, error) {
-	nome = strings.TrimSpace(nome)
-	if nome == "" {
+// CreateToken returns the plaintext token, which exists only at this moment:
+// the database keeps nothing but its hash.
+func (s *Store) CreateToken(name, scope string) (Token, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
 		return Token{}, "", fmt.Errorf("o token precisa de um nome")
 	}
-	if !EscopoValido(escopo) {
+	if !ValidScope(scope) {
 		return Token{}, "", fmt.Errorf("escopo %q inválido (use %s, %s ou %s)",
-			escopo, EscopoLer, EscopoOperar, EscopoAdministrar)
+			scope, ScopeRead, ScopeOperate, ScopeAdmin)
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return Token{}, "", err
 	}
-	claro := prefixoToken + base64.RawURLEncoding.EncodeToString(b)
-	prefixo := claro[:len(prefixoToken)+6]
-	agora := time.Now()
+	plain := tokenPrefix + base64.RawURLEncoding.EncodeToString(b)
+	prefix := plain[:len(tokenPrefix)+6]
+	now := time.Now()
 
 	res, err := s.db.Exec(
-		`INSERT INTO tokens (nome, prefixo, hash, escopo, criado_em) VALUES (?, ?, ?, ?, ?)`,
-		nome, prefixo, hashToken(claro), escopo, agora.Unix())
+		`INSERT INTO tokens (name, prefix, hash, scope, created_at) VALUES (?, ?, ?, ?, ?)`,
+		name, prefix, hashOf(plain), scope, now.Unix())
 	if err != nil {
 		return Token{}, "", err
 	}
 	id, _ := res.LastInsertId()
-	return Token{ID: id, Nome: nome, Prefixo: prefixo, Escopo: escopo, CriadoEm: agora}, claro, nil
+	return Token{ID: id, Name: name, Prefix: prefix, Scope: scope, CreatedAt: now}, plain, nil
 }
 
-// ConferirToken valida um token em claro e devolve o escopo dele.
-func (s *Store) ConferirToken(claro string) (Token, bool) {
-	if !strings.HasPrefix(claro, prefixoToken) {
+func (s *Store) CheckToken(plain string) (Token, bool) {
+	if !strings.HasPrefix(plain, tokenPrefix) {
 		return Token{}, false
 	}
 	var (
-		t      Token
-		criado int64
-		usado  sql.NullInt64
+		t       Token
+		created int64
+		used    sql.NullInt64
 	)
 	err := s.db.QueryRow(
-		`SELECT id, nome, prefixo, escopo, criado_em, usado_em
-		   FROM tokens WHERE hash = ? AND revogado_em IS NULL`,
-		hashToken(claro)).Scan(&t.ID, &t.Nome, &t.Prefixo, &t.Escopo, &criado, &usado)
+		`SELECT id, name, prefix, scope, created_at, used_at
+		   FROM tokens WHERE hash = ? AND revoked_at IS NULL`,
+		hashOf(plain)).Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &used)
 	if err != nil {
 		return Token{}, false
 	}
-	t.CriadoEm = time.Unix(criado, 0)
-	if usado.Valid {
-		u := time.Unix(usado.Int64, 0)
-		t.UsadoEm = &u
+	t.CreatedAt = time.Unix(created, 0)
+	if used.Valid {
+		u := time.Unix(used.Int64, 0)
+		t.UsedAt = &u
 	}
-	// Registra o uso sem travar a requisição se falhar.
-	_, _ = s.db.Exec(`UPDATE tokens SET usado_em = ? WHERE id = ?`, time.Now().Unix(), t.ID)
+	_, _ = s.db.Exec(`UPDATE tokens SET used_at = ? WHERE id = ?`, time.Now().Unix(), t.ID)
 	return t, true
 }
 
-// Tokens lista os tokens (sem valor em claro), mais recentes primeiro.
 func (s *Store) Tokens() ([]Token, error) {
 	rows, err := s.db.Query(
-		`SELECT id, nome, prefixo, escopo, criado_em, usado_em, revogado_em
-		   FROM tokens ORDER BY criado_em DESC`)
+		`SELECT id, name, prefix, scope, created_at, used_at, revoked_at
+		   FROM tokens ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -129,28 +105,28 @@ func (s *Store) Tokens() ([]Token, error) {
 	var out []Token
 	for rows.Next() {
 		var (
-			t               Token
-			criado          int64
-			usado, revogado sql.NullInt64
+			t             Token
+			created       int64
+			used, revoked sql.NullInt64
 		)
-		if err := rows.Scan(&t.ID, &t.Nome, &t.Prefixo, &t.Escopo, &criado, &usado, &revogado); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &used, &revoked); err != nil {
 			return nil, err
 		}
-		t.CriadoEm = time.Unix(criado, 0)
-		if usado.Valid {
-			u := time.Unix(usado.Int64, 0)
-			t.UsadoEm = &u
+		t.CreatedAt = time.Unix(created, 0)
+		if used.Valid {
+			u := time.Unix(used.Int64, 0)
+			t.UsedAt = &u
 		}
-		t.Revogado = revogado.Valid
+		t.Revoked = revoked.Valid
 		out = append(out, t)
 	}
 	return out, rows.Err()
 }
 
-// RevogarToken invalida um token sem apagar o registro (o histórico fica).
-func (s *Store) RevogarToken(id int64) error {
+// RevokeToken invalidates without deleting, so the history stays.
+func (s *Store) RevokeToken(id int64) error {
 	res, err := s.db.Exec(
-		`UPDATE tokens SET revogado_em = ? WHERE id = ? AND revogado_em IS NULL`,
+		`UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`,
 		time.Now().Unix(), id)
 	if err != nil {
 		return err

@@ -1,7 +1,3 @@
-// Package gateway escuta a porta do jogo no host. Ele é a porta de entrada:
-// o container do jogo não publica porta nenhuma. É isso que permite responder
-// "estou dormindo" quando o servidor está desligado e acordá-lo quando alguém
-// da whitelist tenta entrar.
 package gateway
 
 import (
@@ -15,164 +11,153 @@ import (
 	"sync"
 	"time"
 
-	"painel-jogos/internal/gerente"
-	"painel-jogos/internal/jogos"
+	"painel-jogos/internal/games"
+	"painel-jogos/internal/manager"
 )
 
-// Gateway mantém uma escuta por servidor. Implementa gerente.Portaria, então
-// servidor criado pela tela já ganha escuta sem reiniciar o painel.
 type Gateway struct {
-	g *gerente.Gerente
+	g *manager.Manager
 
-	mu      sync.Mutex
-	escutas map[string]net.Listener
-	fechado bool
+	mu        sync.Mutex
+	listeners map[string]net.Listener
+	closed    bool
 }
 
-// Novo cria o gateway.
-func Novo(g *gerente.Gerente) *Gateway {
-	return &Gateway{g: g, escutas: map[string]net.Listener{}}
+func New(g *manager.Manager) *Gateway {
+	return &Gateway{g: g, listeners: map[string]net.Listener{}}
 }
 
-// Abrir começa a escutar a porta de jogo do servidor. Implementa
-// gerente.Portaria.
-func (gw *Gateway) Abrir(ctx context.Context, id string) error {
+func (gw *Gateway) Open(ctx context.Context, id string) error {
 	cfg, ok := gw.g.Config(id)
 	if !ok {
 		return fmt.Errorf("servidor %q não existe", id)
 	}
-	if cfg.PortaJogo == 0 {
-		slog.Info("gateway: servidor sem porta de jogo, sem escuta", "servidor", id)
+	if cfg.GamePort == 0 {
+		slog.Info("gateway: servidor sem porta de jogo, sem escuta", "server", id)
 		return nil
 	}
-	proto := gw.g.Protocolo(id)
+	proto := gw.g.Protocol(id)
 	if proto == nil && cfg.WakeOnConnect {
 		return fmt.Errorf("o jogo deste servidor não sabe acordar sozinho")
 	}
 
 	gw.mu.Lock()
-	if gw.fechado {
+	if gw.closed {
 		gw.mu.Unlock()
 		return errors.New("gateway encerrado")
 	}
-	if _, existe := gw.escutas[id]; existe {
+	if _, existe := gw.listeners[id]; existe {
 		gw.mu.Unlock()
-		return nil // já escutando
+		return nil
 	}
 	gw.mu.Unlock()
 
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.PortaJogo))
+	ln, err := net.Listen("tcp", ":"+strconv.Itoa(cfg.GamePort))
 	if err != nil {
 		return err
 	}
 
 	gw.mu.Lock()
-	if gw.fechado {
+	if gw.closed {
 		gw.mu.Unlock()
 		_ = ln.Close()
 		return errors.New("gateway encerrado")
 	}
-	gw.escutas[id] = ln
+	gw.listeners[id] = ln
 	gw.mu.Unlock()
 
-	slog.Info("gateway escutando", "servidor", id, "porta", cfg.PortaJogo,
+	slog.Info("gateway escutando", "server", id, "port", cfg.GamePort,
 		"wake_on_connect", cfg.WakeOnConnect, "whitelist", len(cfg.Whitelist))
-	go gw.aceitar(ctx, ln, id, proto)
+	go gw.accept(ctx, ln, id, proto)
 	return nil
 }
 
-// Fechar para de escutar a porta de um servidor. Implementa
-// gerente.Portaria.
-func (gw *Gateway) Fechar(id string) {
+func (gw *Gateway) Close(id string) {
 	gw.mu.Lock()
-	ln := gw.escutas[id]
-	delete(gw.escutas, id)
+	ln := gw.listeners[id]
+	delete(gw.listeners, id)
 	gw.mu.Unlock()
 	if ln != nil {
 		_ = ln.Close()
-		slog.Info("gateway: escuta fechada", "servidor", id)
+		slog.Info("gateway: escuta fechada", "server", id)
 	}
 }
 
-// FecharTudo fecha todas as escutas.
-func (gw *Gateway) FecharTudo() {
+func (gw *Gateway) CloseAll() {
 	gw.mu.Lock()
-	gw.fechado = true
-	escutas := gw.escutas
-	gw.escutas = map[string]net.Listener{}
+	gw.closed = true
+	listeners := gw.listeners
+	gw.listeners = map[string]net.Listener{}
 	gw.mu.Unlock()
-	for _, ln := range escutas {
+	for _, ln := range listeners {
 		_ = ln.Close()
 	}
 }
 
-func (gw *Gateway) aceitar(ctx context.Context, ln net.Listener, id string, proto jogos.Protocolo) {
+func (gw *Gateway) accept(ctx context.Context, ln net.Listener, id string, proto games.Protocol) {
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return
 			}
-			slog.Error("gateway: accept falhou", "servidor", id, "erro", err)
+			slog.Error("gateway: accept falhou", "server", id, "error", err)
 			time.Sleep(time.Second)
 			continue
 		}
-		go gw.atender(ctx, c, id, proto)
+		go gw.serve(ctx, c, id, proto)
 	}
 }
 
-func (gw *Gateway) atender(ctx context.Context, c net.Conn, id string, proto jogos.Protocolo) {
+func (gw *Gateway) serve(ctx context.Context, c net.Conn, id string, proto games.Protocol) {
 	defer c.Close()
 	if t, ok := c.(*net.TCPConn); ok {
 		_ = t.SetNoDelay(true)
 	}
 
-	// Config lida na hora: whitelist e MOTD mudam pela tela sem reiniciar.
 	cfg, ok := gw.g.Config(id)
 	if !ok {
 		return
 	}
-	alvo := gw.g.Alvo(id)
-	if alvo == nil {
+	target := gw.g.Target(id)
+	if target == nil {
 		return
 	}
 
-	// Sem wake-on-connect o gateway é só um encaminhador: se o servidor não
-	// está no ar, a conexão simplesmente cai.
 	if !cfg.WakeOnConnect || proto == nil {
-		if !alvo.Pronto() {
+		if !target.Ready() {
 			return
 		}
-		if err := encaminhar(ctx, c, alvo.Backend()); err != nil {
-			slog.Debug("gateway: encaminhar falhou", "servidor", id, "erro", err)
+		if err := forward(ctx, c, target.Backend()); err != nil {
+			slog.Debug("gateway: encaminhar falhou", "server", id, "error", err)
 		}
 		return
 	}
 
-	if err := proto.Atender(ctx, c, cfg, alvo); err != nil && !eFimNormal(err) {
-		slog.Debug("gateway: conexão terminou com erro", "servidor", id,
-			"remoto", c.RemoteAddr().String(), "erro", err)
+	if err := proto.Serve(ctx, c, cfg, target); err != nil && !isNormalEnd(err) {
+		slog.Debug("gateway: conexão terminou com erro", "server", id,
+			"remote", c.RemoteAddr().String(), "error", err)
 	}
 }
 
-func encaminhar(ctx context.Context, c net.Conn, backend string) error {
+func forward(ctx context.Context, c net.Conn, backend string) error {
 	if backend == "" {
 		return errors.New("servidor sem endereço")
 	}
 	var d net.Dialer
-	alvo, err := d.DialContext(ctx, "tcp", backend)
+	target, err := d.DialContext(ctx, "tcp", backend)
 	if err != nil {
 		return err
 	}
-	defer alvo.Close()
+	defer target.Close()
 	fim := make(chan struct{}, 2)
-	go func() { io.Copy(alvo, c); fim <- struct{}{} }()
-	go func() { io.Copy(c, alvo); fim <- struct{}{} }()
+	go func() { io.Copy(target, c); fim <- struct{}{} }()
+	go func() { io.Copy(c, target); fim <- struct{}{} }()
 	<-fim
 	return nil
 }
 
-func eFimNormal(err error) bool {
+func isNormalEnd(err error) bool {
 	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
 		return true
 	}
@@ -183,5 +168,4 @@ func eFimNormal(err error) bool {
 	return false
 }
 
-// conferir em tempo de compilação que o gateway serve de Portaria.
-var _ gerente.Portaria = (*Gateway)(nil)
+var _ manager.PortKeeper = (*Gateway)(nil)

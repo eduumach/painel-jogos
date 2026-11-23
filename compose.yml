@@ -5,7 +5,7 @@ services:
     build:
       context: .
       args:
-        VERSAO: ${VERSAO:-fase1}
+        VERSION: ${VERSION:-fase1}
     image: painel-jogos:local
     container_name: painel-jogos
     # Sobe sozinho depois de reboot (o docker.service já sobe no boot) e volta
@@ -20,7 +20,7 @@ services:
 
     # Não existe arquivo de configuração: porta e pasta de dados vêm da linha
     # de comando, e todo o resto se configura pela tela.
-    command: ["servir", "--porta", "8099", "--dados", "/home/edu/hd/jogos/painel"]
+    command: ["serve", "--port", "8099", "--data", "/home/edu/hd/jogos/painel"]
 
     ports:
       # painel web — LAN e Tailscale, nunca internet

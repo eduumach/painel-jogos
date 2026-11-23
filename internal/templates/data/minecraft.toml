@@ -1,0 +1,133 @@
+id = "minecraft"
+name = "Minecraft (Java)"
+description = "Servidor Java com a imagem itzg/minecraft-server. Vanilla, Paper, Fabric ou Forge."
+
+engine = "minecraft"
+
+image = "itzg/minecraft-server:latest"
+internal_port = 25565
+suggested_port = 25565
+default_rcon_port = 25575
+tty = true
+
+player_discovery = ["rcon", "log"]
+wake_on_connect = true
+
+memory_presets = ["1G", "2G", "3G", "4G", "6G", "8G"]
+default_idle_minutes = 10
+default_grace_minutes = 5
+
+[[volume]]
+source = "{data_dir}"
+target = "/data"
+
+[env]
+EULA = "TRUE"
+TZ = "America/Sao_Paulo"
+MEMORY = "{memory}"
+ENABLE_RCON = "TRUE"
+RCON_PASSWORD = "{rcon_password}"
+RCON_PORT = "{rcon_port}"
+ONLINE_MODE = "TRUE"
+WHITELIST = "{whitelist}"
+ENFORCE_WHITELIST = "TRUE"
+EXISTING_WHITELIST_FILE = "SYNCHRONIZE"
+# itzg's mc-server-runner kills the JVM after STOP_DURATION seconds. Its
+# default is 60s, which is not enough to save a large world — and killing it
+# mid-save is how a world gets corrupted.
+STOP_DURATION = "240"
+STOP_SERVER_ANNOUNCE_DELAY = "0"
+# The panel decides when to sleep. The server's own auto-pause (1.21.4+) gets
+# in the way of the shutdown save, so it stays off.
+PAUSE_WHEN_EMPTY_SECONDS = "0"
+
+[[field]]
+key = "name"
+label = "Nome do servidor"
+type = "text"
+required = true
+attribute = "name"
+help = "Só para aparecer no painel."
+
+[[field]]
+key = "version"
+label = "Versão do Minecraft"
+type = "text"
+default = "1.21.4"
+env = "VERSION"
+help = "Número exato (1.21.4) ou LATEST para a mais nova."
+
+[[field]]
+key = "type"
+label = "Tipo de servidor"
+type = "choice"
+options = ["VANILLA", "PAPER", "FABRIC", "FORGE", "NEOFORGE"]
+default = "VANILLA"
+env = "TYPE"
+
+[[field]]
+key = "memory"
+label = "RAM para a JVM"
+type = "choice"
+options = ["1G", "2G", "3G", "4G", "6G", "8G"]
+default = "2G"
+attribute = "memory"
+help = "O dragon tem 15 GB no total, compartilhados com o Jellyfin e companhia."
+
+[[field]]
+key = "port"
+label = "Porta no dragon"
+type = "number"
+default = "25565"
+min = 25565
+max = 25570
+attribute = "game_port"
+help = "Precisa estar publicada no compose.yml (hoje: 25565 a 25570)."
+
+[[field]]
+key = "idle_minutes"
+label = "Desliga vazio depois de (min)"
+type = "number"
+default = "10"
+min = 1
+max = 1440
+attribute = "idle_minutes"
+
+[[field]]
+key = "max_players"
+label = "Máximo de jogadores"
+type = "number"
+default = "10"
+min = 1
+max = 200
+env = "MAX_PLAYERS"
+
+[[field]]
+key = "difficulty"
+label = "Dificuldade"
+type = "choice"
+options = ["peaceful", "easy", "normal", "hard"]
+default = "normal"
+env = "DIFFICULTY"
+
+[[field]]
+key = "motd"
+label = "MOTD (servidor no ar)"
+type = "text"
+default = "Servidor do dragon"
+env = "MOTD"
+
+[[field]]
+key = "sleeping_motd"
+label = "MOTD (dormindo)"
+type = "text"
+default = "§b§lDormindo§r §7— entre para ligar o servidor"
+attribute = "sleeping_motd"
+
+[[field]]
+key = "whitelist"
+label = "Quem pode jogar (whitelist)"
+type = "text"
+required = true
+attribute = "whitelist"
+help = "Nicks separados por vírgula. É isto que decide quem acorda o servidor e quem entra — lista vazia significa ninguém."

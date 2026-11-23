@@ -3,8 +3,7 @@ web/node_modules
 web/dist
 internal/web/dist/*
 !internal/web/dist/.gitkeep
-docs/capturas
-dados
+docs/screenshots
+data
 *.db
 *.db-*
-config.toml

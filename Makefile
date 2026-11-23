@@ -4,44 +4,44 @@
 #   make rebuild   rebuild da imagem e troca o container (é o "atualizar")
 #   make down      derruba o painel (os servidores de jogo continuam no ar)
 #   make logs      acompanha o log do painel
-#   make teste     roda os testes (inclui o que prova que recriar não perde o mundo)
+#   make test      roda os testes (inclui o que prova que recriar não perde o mundo)
 #   make exe       gera o .exe para Windows em dist/
 
 SHELL  := /bin/sh
-RAIZ   := $(shell pwd)
-VERSAO ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo fase1)
+ROOT   := $(shell pwd)
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo fase1)
 
 IMG_GO   := golang:alpine
 IMG_NODE := node:22-alpine
 
 # Pasta de dados em uso no dragon (banco + mundos). Fica no HD grande.
-DADOS ?= /home/edu/hd/jogos/painel
+DATA ?= /home/edu/hd/jogos/painel
 
 # Go em container, com cache de módulos e de build em volumes.
 GO := docker run --rm \
-	-v $(RAIZ):/src \
+	-v $(ROOT):/src \
 	-v painel-gocache:/go/pkg/mod \
 	-v painel-gobuild:/root/.cache/go-build \
 	-w /src -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=0 $(IMG_GO)
 
 # Idem, mas com acesso ao Docker: o teste de recriar precisa dele.
 GO_DOCKER := docker run --rm \
-	-v $(RAIZ):/src \
+	-v $(ROOT):/src \
 	-v painel-gocache:/go/pkg/mod \
 	-v painel-gobuild:/root/.cache/go-build \
 	-v /var/run/docker.sock:/var/run/docker.sock \
-	-v $(DADOS)/teste:$(DADOS)/teste \
-	-e PAINEL_TESTE_PASTA=$(DADOS)/teste \
+	-v $(DATA)/test:$(DATA)/test \
+	-e PANEL_TEST_DIR=$(DATA)/test \
 	-w /src -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=0 $(IMG_GO)
 
 # Node em container, com cache do npm em volume.
 NPM := docker run --rm \
-	-v $(RAIZ)/web:/web \
+	-v $(ROOT)/web:/web \
 	-v painel-npmcache:/root/.npm \
 	-w /web $(IMG_NODE)
 
-.PHONY: ajuda
-ajuda:
+.PHONY: help
+help:
 	@sed -n '1,10p' Makefile | sed 's/^# \?//'
 
 # ----------------------------------------------------------------- operação
@@ -71,8 +71,8 @@ restart: ## reinicia só o painel, sem rebuild
 logs: ## acompanha o log do painel
 	docker compose logs -f painel
 
-.PHONY: estado
-estado: ## estado do painel e dos servidores de jogo
+.PHONY: status
+status: ## estado do painel e dos servidores de jogo
 	@docker compose ps
 	@docker ps -a --filter label=painel-jogos.servidor \
 		--format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
@@ -84,24 +84,24 @@ stats: ## RAM do painel e dos servidores de jogo
 		painel-jogos $$(docker ps -q --filter label=painel-jogos.servidor) 2>/dev/null \
 		|| docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' painel-jogos
 
-.PHONY: banco
-banco: ## abre o sqlite do painel (em container, sem instalar nada)
-	docker run --rm -it -v $(DADOS):$(DADOS) -w $(DADOS) \
-		keinos/sqlite3 sqlite3 $(DADOS)/painel.db
+.PHONY: db
+db: ## abre o sqlite do painel (em container, sem instalar nada)
+	docker run --rm -it -v $(DATA):$(DATA) -w $(DATA) \
+		keinos/sqlite3 sqlite3 $(DATA)/painel.db
 
 # -------------------------------------------------------------- demonstração
 
 .PHONY: seed
 seed: ## enche o banco com dados de demonstração (servidores, jogadores, semanas de sessões)
-	docker compose exec painel painel semear --demo --dados $(DADOS)
+	docker compose exec painel painel seed --demo --data $(DATA)
 
-.PHONY: seed-limpar
-seed-limpar: ## apaga só os dados de demonstração
-	docker compose exec painel painel semear --limpar --dados $(DADOS)
+.PHONY: seed-clear
+seed-clear: ## apaga só os dados de demonstração
+	docker compose exec painel painel seed --clear --data $(DATA)
 
-.PHONY: capturas
-capturas: ## tira screenshots de todas as telas (claro, escuro e celular)
-	./ferramentas/capturas.sh
+.PHONY: screenshots
+screenshots: ## tira screenshots de todas as telas (claro, escuro e celular)
+	./tools/screenshots.sh
 
 # ---------------------------------------------------------- desenvolvimento
 
@@ -113,33 +113,33 @@ web: ## build do frontend (Vite) para web/dist
 .PHONY: web-dev
 web-dev: ## vite dev na 5180, com proxy para a API na 8099
 	docker run --rm -it -p 5180:5180 \
-		-v $(RAIZ)/web:/web -v painel-npmcache:/root/.npm \
+		-v $(ROOT)/web:/web -v painel-npmcache:/root/.npm \
 		-w /web --network host $(IMG_NODE) npm run dev -- --host
 
 .PHONY: build
 build: web ## binário Linux em bin/painel (com o frontend embutido)
 	cp -r web/dist/. internal/web/dist/
-	$(GO) go build -trimpath -ldflags="-s -w -X main.versao=$(VERSAO)" \
-		-o bin/painel ./cmd/painel
+	$(GO) go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" \
+		-o bin/painel ./cmd/panel
 	@ls -lh bin/painel
 
 .PHONY: exe
 exe: web ## .exe para Windows em dist/ (binário único, sem cgo, frontend embutido)
 	cp -r web/dist/. internal/web/dist/
 	docker run --rm \
-		-v $(RAIZ):/src \
+		-v $(ROOT):/src \
 		-v painel-gocache:/go/pkg/mod \
 		-v painel-gobuild:/root/.cache/go-build \
 		-w /src -e GOFLAGS=-buildvcs=false \
 		-e CGO_ENABLED=0 -e GOOS=windows -e GOARCH=amd64 $(IMG_GO) \
-		go build -trimpath -ldflags="-s -w -X main.versao=$(VERSAO)" \
-			-o dist/painel-jogos-windows-amd64.exe ./cmd/painel
+		go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" \
+			-o dist/painel-jogos-windows-amd64.exe ./cmd/panel
 	@ls -lh dist/painel-jogos-windows-amd64.exe
 	@file dist/painel-jogos-windows-amd64.exe
 
-.PHONY: teste
-teste: ## go test (o de recriar precisa do Docker e de $(DADOS)/teste)
-	@mkdir -p $(DADOS)/teste
+.PHONY: test
+test: ## go test (o de recriar precisa do Docker e de $(DATA)/test)
+	@mkdir -p $(DATA)/test
 	$(GO_DOCKER) go test ./...
 
 .PHONY: fmt
@@ -154,14 +154,14 @@ vet: ## go vet
 tsc: ## checagem de tipos do frontend
 	$(NPM) npx tsc -b
 
-.PHONY: conferir
-conferir: fmt vet tsc teste ## tudo: formato, vet, tipos e testes
+.PHONY: check
+check: fmt vet tsc test ## tudo: formato, vet, tipos e testes
 
 .PHONY: tidy
 tidy: ## go mod tidy
 	$(GO) go mod tidy
 
-.PHONY: limpar
-limpar: ## limpa artefatos de build
+.PHONY: clean
+clean: ## limpa artefatos de build
 	rm -rf bin dist web/dist
 	find internal/web/dist -type f ! -name .gitkeep -delete

@@ -97,8 +97,8 @@ container.
 ```sh
 make build
 ./bin/painel                       # :8099, dados em ~/.local/share/painel-jogos
-./bin/painel --porta 9000 --dados /mnt/hd/jogos/painel
-./bin/painel ajuda
+./bin/painel --port 9000 --data /mnt/hd/jogos/painel
+./bin/painel help
 ```
 
 ## Operação do dia a dia
@@ -110,10 +110,10 @@ make build
 | parar o painel | `make down` |
 | reiniciar só o painel | `make restart` |
 | ver o log | `make logs` |
-| estado de tudo | `make estado` |
+| estado de tudo | `make status` |
 | RAM do painel e dos jogos | `make stats` |
-| abrir o banco | `make banco` |
-| rodar os testes | `make teste` |
+| abrir o banco | `make db` |
+| rodar os testes | `make test` |
 
 `make down` **não derruba os servidores de jogo**: eles continuam no ar e,
 quando o painel volta, ele reconcilia as sessões pelo `list` do RCON em vez de
@@ -238,39 +238,39 @@ de propósito.
 ## Templates: acrescentar um jogo
 
 Um template é **dado, não código**: um arquivo TOML em
-`internal/templates/dados/`, embutido no binário. Ele descreve a imagem, os
+`internal/templates/data/`, embutido no binário. Ele descreve a imagem, os
 volumes, as variáveis de ambiente e **as perguntas que a tela faz**.
 
 ```toml
 id = "minecraft"
-nome = "Minecraft (Java)"
-motor = "minecraft"                 # qual motor Go fala o protocolo
-imagem = "itzg/minecraft-server:latest"
-porta_interna = 25565
+name = "Minecraft (Java)"
+engine = "minecraft"                # qual motor Go fala o protocolo
+image = "itzg/minecraft-server:latest"
+internal_port = 25565
 wake_on_connect = true
-descoberta_jogadores = ["rcon", "log"]
+player_discovery = ["rcon", "log"]
 
 [[volume]]
-origem = "{dados}"                  # pasta do servidor no host
-destino = "/data"
+source = "{data_dir}"               # pasta do servidor no host
+target = "/data"
 
 [env]
-MEMORY = "{memoria}"                # marcadores resolvidos na criação
-RCON_PASSWORD = "{rcon_senha}"
+MEMORY = "{memory}"                 # marcadores resolvidos na criação
+RCON_PASSWORD = "{rcon_password}"
 WHITELIST = "{whitelist}"
 ONLINE_MODE = "TRUE"
 
-[[campo]]
-chave = "versao"
-rotulo = "Versão do Minecraft"
-tipo = "texto"
-padrao = "1.21.4"
+[[field]]
+key = "version"
+label = "Versão do Minecraft"
+type = "text"
+default = "1.21.4"
 env = "VERSION"                     # resposta vira variável de ambiente
 ```
 
 Cada campo manda a resposta para **`env`** (variável do container) ou
-**`atributo`** (campo do próprio servidor: `nome`, `memoria`, `porta_jogo`,
-`minutos_inatividade`, `whitelist`…).
+**`attribute`** (campo do próprio servidor: `name`, `memory`, `game_port`,
+`idle_minutes`, `whitelist`…).
 
 O ambiente fixo fica **no template**, nunca copiado para o banco: assim uma
 correção no template passa a valer para os servidores que já existem.
@@ -288,12 +288,12 @@ escopo:
 
 | escopo | pode |
 |---|---|
-| `ler` | ver estado, jogadores, logs |
-| `operar` | o acima + ligar, desligar, reiniciar |
-| `administrar` | tudo, inclusive criar e remover servidor |
+| `read` | ver estado, jogadores, logs |
+| `operate` | o acima + ligar, desligar, reiniciar |
+| `admin` | tudo, inclusive criar e remover servidor |
 
 ```sh
-curl -H "Authorization: Bearer pj_..." http://localhost:8099/api/servidores
+curl -H "Authorization: Bearer pj_..." http://localhost:8099/api/servers
 ```
 
 O painel guarda só o hash; o valor aparece uma vez, na criação.
@@ -313,33 +313,59 @@ endereço do Docker sai de `DOCKER_HOST` quando existe, então o
 Testar de verdade no Windows ainda está pendente — aqui só se confirmou que o
 arquivo sai e que é PE32+.
 
+## Padrão do projeto: código em inglês, interface em português
+
+Regra deste repositório, e de tudo que vier depois:
+
+- **O código é todo em inglês**: pacote, arquivo, tipo, função, variável,
+  coluna de tabela, rota de API, chave de JSON, chave de log e mensagem de
+  commit.
+- **A interface é toda em português**: rótulo, botão, mensagem de erro na
+  tela, MOTD, README e relatório. O jogador e o Edu nunca leem inglês.
+- **Sem comentário que descreve o que a linha faz.** Sobrevive só o
+  comentário que explica um *porquê* que o código não consegue dizer — a
+  pegadinha do `STOP_DURATION` do itzg, o motivo de não usar o lazymc, o
+  contexto da escuta que não pode ser o da requisição HTTP. São hoje cerca
+  de uma dúzia no projeto inteiro. Explicação de desenho mora aqui no README
+  ou em `docs/`, não no meio do código.
+
+Onde os dois idiomas se encontram, a tradução fica na borda: os estados
+(`stopped`, `starting`, `running`, `stopping`) e os tipos de evento
+(`started`, `login_refused`, …) são valores em inglês no banco e na API, e
+viram "dormindo", "subindo", "login recusado" na tela.
+
+> Isso vale para os comentários também, então o projeto abre mão da convenção
+> de doc comment do Go (`// Foo faz ...` em cada símbolo exportado). Foi
+> decisão explícita, não esquecimento.
+
 ## Desenvolvimento
 
 Nada é instalado na máquina: Go e Node rodam em container.
 
 ```sh
-make conferir    # gofmt + go vet + tsc + go test
-make teste       # só os testes
+make check       # gofmt + go vet + tsc + go test
+make test        # só os testes
 make web-dev     # vite dev na 5180, com proxy para a API na 8099
 make build       # bin/painel (Linux)
 make exe         # dist/*.exe (Windows)
 ```
 
 ```
-cmd/painel            main, comandos (servir, semear, versao)
-internal/opcoes       porta e pasta de dados (flag/ambiente, padrão por SO)
-internal/modelo       o que é um servidor de jogo
+cmd/panel             main, comandos (serve, seed, version)
+internal/options      porta e pasta de dados (flag/ambiente, padrão por SO)
+internal/model        o que é um servidor de jogo
 internal/templates    templates (TOML embutido) → spec de container
-internal/store        SQLite: servidores, sessões, eventos, tokens, ajustes
+internal/store        SQLite: servers, sessions, events, tokens, settings
 internal/dockersvc    Docker pelo socket: criar, ligar, parar, recriar, logs
 internal/rcon         protocolo Source RCON
 internal/mcproto      o pedaço do protocolo do Minecraft usado pelo gateway
-internal/jogos        um motor por jogo (hoje: minecraft)
-internal/gerente      o cérebro: estado, sessões, inatividade, whitelist
-internal/gateway      escuta as portas de jogo (implementa gerente.Portaria)
+internal/games        um motor por jogo (hoje: minecraft)
+internal/manager      o cérebro: estado, sessões, inatividade, whitelist
+internal/gateway      escuta as portas de jogo (implementa manager.PortKeeper)
 internal/web          API JSON, SSE, autenticação, frontend embutido
 web/                  Vite + React + TypeScript + Tailwind
-ferramentas/mcping.py cliente mínimo de Minecraft, para testar o gateway
+tools/mcping.py       cliente mínimo de Minecraft, para testar o gateway
+tools/screenshots/    chromium headless que tira as imagens de docs/
 ```
 
 A lógica mora nos pacotes internos e os handlers HTTP são cascas finas. Isso é
@@ -349,24 +375,29 @@ sem duplicar nada.
 ### Testar o gateway sem um cliente de Minecraft
 
 ```sh
-./ferramentas/mcping.py status localhost 25565          # lê o MOTD
-./ferramentas/mcping.py login  localhost 25565 Edu      # tenta entrar
-./ferramentas/mcping.py login  localhost 25565 Edu 769  # com protocolo 1.21.4
+./tools/mcping.py status localhost 25565          # lê o MOTD
+./tools/mcping.py login  localhost 25565 Edu      # tenta entrar
+./tools/mcping.py login  localhost 25565 Edu 769  # com protocolo 1.21.4
 ```
 
 ## Dados de demonstração
 
-Para olhar a interface preenchida sem esperar semanas de uso:
+> **Não rode isto no painel que está no ar.** É ferramenta de desenvolvimento,
+> para quando a gente for mexer em tela de novo e precisar ver a interface
+> cheia sem esperar semanas de uso. O painel do dragon tem que mostrar só o
+> que é real.
+
+Para olhar a interface preenchida:
 
 ```sh
 make seed          # 4 servidores, 8 jogadores, 5 semanas de sessões
-make seed-limpar   # apaga só o que é de demonstração
+make seed-clear    # apaga só o que é de demonstração
 ```
 
 Os servidores de demonstração são **marcados** (id com prefixo `demo-` e uma
 flag no banco): o controlador nunca encosta no Docker por causa deles, e os
-botões ficam desabilitados. `make seed-limpar` filtra pelo prefixo e não toca
-em dado real — tem teste para isso.
+botões ficam desabilitados. `make seed-clear` filtra pelo prefixo e não toca
+em dado real — tem teste para isso (`TestDeleteDemoLeavesRealData`).
 
 ## Plano da fase 2
 

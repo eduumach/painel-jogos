@@ -22,10 +22,10 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 # O dist entra aqui para o embed.FS do pacote web achar os arquivos.
 COPY --from=frontend /web/dist/ internal/web/dist/
-ARG VERSAO=dev
+ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build \
-      -trimpath -ldflags="-s -w -X main.versao=${VERSAO}" \
-      -o /painel ./cmd/painel
+      -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+      -o /painel ./cmd/panel
 
 # -------------------------------------------------------------------- final
 FROM alpine:3.21
