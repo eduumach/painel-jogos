@@ -15,3 +15,4 @@
 # config com senha de verdade (o exemplo é versionado)
 /config.toml
 /dist/
+/web/*.tsbuildinfo
