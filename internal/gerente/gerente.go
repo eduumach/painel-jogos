@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -198,8 +199,8 @@ func (g *Gerente) Iniciar(ctx context.Context, portaria Portaria) {
 		if s.cfg.Demo.Ativo {
 			continue
 		}
-		g.abrirPorta(ctx, s)
-		g.iniciarVigiaLog(ctx, s)
+		g.abrirPorta(s)
+		g.iniciarVigiaLog(g.ctx, s)
 	}
 
 	go g.laco(ctx, intervaloEstado, g.passoEstado)
@@ -207,11 +208,16 @@ func (g *Gerente) Iniciar(ctx context.Context, portaria Portaria) {
 	go g.laco(ctx, intervaloInatividade, g.passoInatividade)
 }
 
-func (g *Gerente) abrirPorta(ctx context.Context, s *servidor) {
+// abrirPorta manda a portaria escutar a porta de jogo do servidor.
+//
+// Usa sempre o contexto de vida do gerente, nunca o da requisição HTTP: a
+// escuta e as conexões dos jogadores precisam viver muito mais que o POST que
+// criou o servidor.
+func (g *Gerente) abrirPorta(s *servidor) {
 	if g.portaria == nil || s.cfg.PortaJogo == 0 {
 		return
 	}
-	if err := g.portaria.Abrir(ctx, s.cfg.ID); err != nil {
+	if err := g.portaria.Abrir(g.ctx, s.cfg.ID); err != nil {
 		slog.Error("não consegui escutar a porta do jogo", "servidor", s.cfg.ID,
 			"porta", s.cfg.PortaJogo, "erro", err)
 		s.mu.Lock()
@@ -353,11 +359,36 @@ func (g *Gerente) aplicarLista(s *servidor, lista []string, em time.Time, motivo
 func (g *Gerente) passoEstado(ctx context.Context) {
 	for _, s := range g.todos() {
 		if s.cfg.Demo.Ativo {
+			g.atualizarDemo(s)
 			continue
 		}
 		g.atualizarEstado(ctx, s)
 	}
 	g.notificar()
+}
+
+// atualizarDemo mantém o cartão de um servidor de demonstração coerente com
+// as sessões que estão no banco — sem nunca falar com o Docker. Sem isso o
+// cartão mostraria "ninguém" com gente na tela de Jogadores.
+func (g *Gerente) atualizarDemo(s *servidor) {
+	dentro, err := g.st.JogadoresAbertos(s.cfg.ID)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.estado == NoAr {
+		s.jogadores = dentro
+	} else {
+		s.jogadores = nil
+	}
+	if s.maxJogadores == 0 {
+		if v := s.cfg.Env["MAX_PLAYERS"]; v != "" {
+			if n, err := strconv.Atoi(v); err == nil {
+				s.maxJogadores = n
+			}
+		}
+	}
 }
 
 func (g *Gerente) atualizarEstado(ctx context.Context, s *servidor) {

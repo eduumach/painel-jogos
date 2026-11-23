@@ -4,8 +4,13 @@
 Não existe cliente de Minecraft no dragon, então é com isto que se prova o
 wake-on-connect.
 
-    ./mcping.py status localhost 25565      # Server List Ping: lê o MOTD
-    ./mcping.py login  localhost 25565 Edu  # tenta entrar (acorda o servidor)
+    ./mcping.py status localhost 25565           # Server List Ping: lê o MOTD
+    ./mcping.py login  localhost 25565 Edu       # tenta entrar (acorda o servidor)
+    ./mcping.py login  localhost 25565 Edu 769   # com um número de protocolo
+
+O número de protocolo importa no login: se não casar com a versão do
+servidor, o próprio Minecraft recusa com "incompatible". 767 = 1.21.1,
+769 = 1.21.4. Lista: https://minecraft.wiki/w/Protocol_version
 """
 
 import json
@@ -14,7 +19,7 @@ import struct
 import sys
 import time
 
-PROTOCOLO = 767  # 1.21
+PROTOCOLO = 767  # 1.21.1; dá para trocar pelo último argumento
 
 
 def varint(valor: int) -> bytes:
@@ -163,7 +168,10 @@ def main() -> None:
     if len(sys.argv) < 4:
         print(__doc__)
         sys.exit(2)
+    global PROTOCOLO
     modo, host, porta = sys.argv[1], sys.argv[2], int(sys.argv[3])
+    if len(sys.argv) > 5:
+        PROTOCOLO = int(sys.argv[5])
     if modo == "status":
         status(host, porta)
     elif modo == "login":

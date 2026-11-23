@@ -140,3 +140,33 @@ func TestSpecNaoPublicaPorta(t *testing.T) {
 		t.Errorf("rótulos: %v", spec.Rotulos)
 	}
 }
+
+func TestAplicarNaoCopiaAmbienteFixoDoTemplate(t *testing.T) {
+	// O ambiente fixo (EULA, STOP_DURATION, ONLINE_MODE…) tem que continuar
+	// morando no template, não numa cópia no banco: senão uma correção no
+	// template nunca chega nos servidores que já existem.
+	tpl, _ := Buscar("minecraft")
+	srv, err := tpl.Aplicar("mc", map[string]string{
+		"nome": "X", "whitelist": "Edu", "versao": "1.21.4",
+	}, "/d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixo := range []string{"EULA", "STOP_DURATION", "ONLINE_MODE", "MEMORY", "RCON_PASSWORD"} {
+		if _, tem := srv.Env[fixo]; tem {
+			t.Errorf("%s não devia estar no env do servidor: %v", fixo, srv.Env)
+		}
+	}
+	// As respostas do usuário, sim.
+	if srv.Env["VERSION"] != "1.21.4" {
+		t.Errorf("VERSION devia vir da resposta: %v", srv.Env)
+	}
+	// E na spec tudo aparece junto, já substituído.
+	srv.RconSenha, srv.RconPorta = "s3nh4", 25575
+	_ = srv.Validar()
+	spec := tpl.Spec(srv, "rede")
+	if spec.Env["EULA"] != "TRUE" || spec.Env["RCON_PASSWORD"] != "s3nh4" ||
+		spec.Env["VERSION"] != "1.21.4" {
+		t.Errorf("spec incompleta: %v", spec.Env)
+	}
+}

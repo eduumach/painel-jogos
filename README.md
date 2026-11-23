@@ -1,3 +1,425 @@
 # painel-jogos
 
-Painel de servidores de jogo sob demanda no dragon.
+Painel web de servidores de jogo sob demanda. O servidor que ninguém está
+usando fica desligado; quem quer jogar liga pelo painel — e no Minecraft o
+servidor **acorda sozinho** quando um jogador da lista tenta entrar. Depois de
+X minutos vazio, ele se desliga e grava no histórico por que desligou.
+
+Um binário único em Go, sem PHP, sem MySQL, sem Redis, sem runtime de Node.
+Em repouso o controlador ocupa **~7 MB** de RAM (`docker stats`) — contra as
+centenas de MB de um Pterodactyl com painel, banco, fila e daemon.
+
+**Fase 1: só Minecraft.** A arquitetura já é genérica (um template por jogo,
+um motor por protocolo); Core Keeper e Don't Starve entram na fase 2.
+
+---
+
+## Índice
+
+- [Como funciona](#como-funciona)
+- [Subir o painel](#subir-o-painel)
+- [Operação do dia a dia](#operação-do-dia-a-dia)
+- [Criar um servidor](#criar-um-servidor)
+- [Wake-on-connect: por que foi feito à mão](#wake-on-connect-por-que-foi-feito-à-mão)
+- [Segurança](#segurança)
+- [Onde fica cada coisa](#onde-fica-cada-coisa)
+- [Templates: acrescentar um jogo](#templates-acrescentar-um-jogo)
+- [Tokens de API](#tokens-de-api)
+- [Windows](#windows)
+- [Desenvolvimento](#desenvolvimento)
+- [Dados de demonstração](#dados-de-demonstração)
+- [Plano da fase 2](#plano-da-fase-2)
+
+---
+
+## Como funciona
+
+```
+                    ┌──────────────────────────────────────────┐
+  navegador ───────▶│  :8099   painel web (React embutido)     │
+  (LAN/Tailscale)   │          API JSON + SSE                  │
+                    │                                          │
+  jogador  ────────▶│  :25565  gateway TCP                     │
+  (Minecraft)       │          ├─ dormindo?  responde o MOTD    │
+                    │          ├─ login na whitelist? acorda   │
+                    │          └─ no ar? vira proxy            │
+                    │                                          │
+                    │  controlador (um binário Go)             │
+                    │   ├─ SQLite: servidores, sessões, eventos│
+                    │   ├─ laço 5s:  estado real no Docker      │
+                    │   ├─ laço 20s: RCON `list` + RAM          │
+                    │   ├─ laço 30s: desliga o que está vazio   │
+                    │   └─ log do container: joined/left        │
+                    └───────────────┬──────────────────────────┘
+                                    │ /var/run/docker.sock
+                    ┌───────────────▼──────────────────────────┐
+                    │ container do jogo (itzg/minecraft-server)│
+                    │ sem porta publicada: só a rede do painel │
+                    └──────────────────────────────────────────┘
+```
+
+Três pontos que explicam o resto do desenho:
+
+1. **O container do jogo não publica porta no host.** Quem atende o jogador é
+   o gateway do painel. É isso que permite responder "estou dormindo" com o
+   servidor desligado, e é isso que mantém o RCON fora do alcance da internet.
+2. **Pronto ≠ rodando.** O container fica "rodando" 30s a vários minutos antes
+   de o mundo carregar. O painel só diz "no ar" quando o **RCON responde** —
+   até lá a tela mostra "subindo…".
+3. **Sessão de jogador vem de duas fontes.** O log do container dá o horário
+   exato (`joined/left the game`); o `list` do RCON a cada 20s é a rede de
+   segurança que conserta qualquer sessão torta. As duas escrevem pelo mesmo
+   caminho idempotente, então não brigam.
+
+## Subir o painel
+
+Não existe arquivo de configuração. Não existe passo de copiar exemplo nem de
+gerar hash de senha na mão.
+
+```sh
+make up
+```
+
+Abra **http://localhost:8099** (ou o IP da máquina na LAN / no Tailscale). Na
+primeira vez a tela pede para **definir a senha do painel** — e é só isso.
+Enquanto não houver senha, o painel não aceita mais nada, e só deixa definir a
+senha de `127.0.0.1`, da LAN ou do Tailscale: sem isso, a primeira máquina da
+rede a achar a porta viraria dona do seu Docker.
+
+`restart: unless-stopped` no `compose.yml` faz o painel voltar depois de
+reboot (o `docker.service` já sobe no boot). **Não há unit de systemd de
+propósito**: um `systemd --user` ainda precisaria de `loginctl enable-linger`
+para subir sem sessão aberta, e seriam dois mecanismos competindo pelo mesmo
+container.
+
+### Sem Docker Compose, direto no binário
+
+```sh
+make build
+./bin/painel                       # :8099, dados em ~/.local/share/painel-jogos
+./bin/painel --porta 9000 --dados /mnt/hd/jogos/painel
+./bin/painel ajuda
+```
+
+## Operação do dia a dia
+
+| o que | comando |
+|---|---|
+| subir | `make up` |
+| **atualizar** (rebuild + trocar container) | `make rebuild` |
+| parar o painel | `make down` |
+| reiniciar só o painel | `make restart` |
+| ver o log | `make logs` |
+| estado de tudo | `make estado` |
+| RAM do painel e dos jogos | `make stats` |
+| abrir o banco | `make banco` |
+| rodar os testes | `make teste` |
+
+`make down` **não derruba os servidores de jogo**: eles continuam no ar e,
+quando o painel volta, ele reconcilia as sessões pelo `list` do RCON em vez de
+deixar sessão aberta para sempre.
+
+> `docker compose up -d --build` às vezes não troca o container mesmo com
+> imagem nova. Por isso "atualizar" é `make rebuild`, que usa
+> `--force-recreate`.
+
+## Criar um servidor
+
+Pela tela: **Novo servidor** → escolher o jogo → preencher → criar. Os campos
+do formulário vêm do arquivo de template, não do código.
+
+Criar **não liga nada**: o servidor nasce dormindo, a pasta de dados é criada
+vazia e o container só aparece na primeira vez que ele subir. A senha do RCON
+é gerada pelo painel e guardada no banco; ela só aparece se você clicar em
+"ver".
+
+A whitelist é **obrigatória** na criação. Não é burocracia: é ela que decide
+quem consegue acordar o servidor, e a porta do jogo fica aberta para a
+internet.
+
+### Portas
+
+O `compose.yml` publica `25565-25570`. Dá para criar vários servidores sem
+editar arquivo nenhum. Fora dessa faixa o painel avisa na tela que a porta não
+está publicada, em vez de deixar o jogador descobrir sozinho que não conecta.
+
+## Wake-on-connect: por que foi feito à mão
+
+Pesquisei as duas opções prontas antes de escrever qualquer coisa. As duas são
+mantidas (novembro de 2026):
+
+| | situação |
+|---|---|
+| [`timvisee/lazymc`](https://github.com/timvisee/lazymc) | ativo, ~887 ★, último push jul/2026 |
+| [`joesturge/lazymc-docker-proxy`](https://github.com/joesturge/lazymc-docker-proxy) | ativo, ~93 ★, último push nov/2026 |
+
+**Escolhi implementar no próprio controlador.** Os motivos, em ordem de peso:
+
+1. **Conflito de dono do ciclo de vida.** O `lazymc-docker-proxy` diz, na
+   própria documentação, que o container do jogo deve usar `restart: no` e ser
+   "managed solely by the lazymc container". Mas aqui o dono do ciclo de vida
+   é o painel: ele tem os botões, o cronômetro de inatividade, a carência, o
+   "sempre ligado" e o histórico. Dois processos decidindo quando ligar e
+   desligar o mesmo container é briga garantida — e o cronômetro de
+   inatividade viraria ficção.
+2. **Duas fontes de verdade.** A configuração do lazymc vive em *labels* do
+   container; a nossa vive no banco e se edita pela tela. Manter os dois em
+   sincronia é trabalho recorrente sem retorno.
+3. **Custo zero contra um container por servidor.** O gateway é uma goroutine
+   com um `net.Listener`. O lazymc seria um container a mais por grupo de
+   servidores, com RAM e ciclo de vida próprios.
+4. **Precisamos do nome do jogador no momento do login.** O pacote de login
+   traz o nick, e é com ele que decidimos se vale acordar. Se o lazymc
+   estivesse na frente, essa decisão (e o registro de quem tentou) ficaria
+   fora do nosso alcance.
+5. **A superfície de protocolo é pequena e estável.** Handshake, Server List
+   Ping, ping/pong e o Disconnect do login não mudam desde a 1.7. São ~200
+   linhas em `internal/mcproto`, com testes.
+
+**O que isso custa, declarado:** o gateway é o único caminho de entrada, então
+com o painel fora do ar ninguém conecta (os servidores que já estão no ar
+continuam rodando, mas a porta não é atendida). E o servidor de Minecraft vê o
+IP do painel, não o do jogador — o mesmo efeito colateral que o lazymc tem sem
+proxy protocol.
+
+## Segurança
+
+A porta 25565 vai ficar aberta no roteador, então ela leva varredura da
+internet o dia inteiro. As regras:
+
+- **Server List Ping nunca liga nada.** Qualquer bot faz esse ping; ele só
+  recebe o MOTD de "dormindo". Testado.
+- **Só o pacote de login acorda o servidor**, e **só se o nome estiver na
+  whitelist**. Quem não está recebe uma recusa educada e nada sobe. Testado.
+- **Whitelist vazia = ninguém acorda e ninguém entra.** De propósito.
+- **Carência entre acordadas** (2 min): quem fica insistindo não consegue
+  ligar e desligar a máquina em loop.
+- **Toda tentativa recusada vai para o histórico** com nome, IP e motivo.
+- O servidor roda com `online-mode=true` e `enforce-whitelist=true`, e a
+  whitelist do painel é escrita no `whitelist.json` dele. Mexer na whitelist
+  com o servidor no ar aplica na hora, por RCON, sem reiniciar.
+- **O RCON nunca escuta para fora**: o container do jogo não publica porta
+  nenhuma, o RCON só existe dentro da rede `painel-jogos`.
+- **O painel nunca vai para a internet**: só LAN e Tailscale.
+
+**Limite conhecido, que não dá para resolver no proxy:** no estágio de login o
+nome ainda não foi verificado com a Mojang (a autenticação vem depois do
+handshake). Então alguém que saiba um nick da whitelist consegue *acordar* o
+servidor — mas **não consegue entrar**, porque o servidor autentica de verdade
+e tem whitelist. O estrago possível é o servidor subir sem ninguém usar, e aí
+o auto-desligar o derruba de novo em poucos minutos. Quem quiser fechar isso
+de vez tem que tirar a porta da internet e usar só Tailscale.
+
+## Onde fica cada coisa
+
+| o que | onde |
+|---|---|
+| banco (servidores, sessões, eventos, tokens, senha) | `<dados>/painel.db` |
+| mundos | `<dados>/servidores/<id>/` |
+| painel web | `:8099` |
+| portas de jogo | `25565`–`25570` |
+| rede docker | `painel-jogos` |
+| container do painel | `painel-jogos` |
+| container de um jogo | `painel-<id>` |
+
+No dragon, `<dados>` é **`/home/edu/hd/jogos/painel`** — no HD grande, nunca no
+SSD do sistema. Fora do container o padrão é `~/.local/share/painel-jogos`
+(Linux) ou `%LOCALAPPDATA%\painel-jogos` (Windows).
+
+> **A pasta de dados é montada no mesmo caminho dentro e fora do container**, e
+> isso não é capricho: quem resolve o caminho de um *bind* é o daemon do
+> Docker, que vive no host. Se o painel visse os mundos por outro caminho,
+> criaria container apontando para pasta errada.
+
+**O painel nunca apaga pasta de dados.** Remover um servidor apaga o cadastro e
+o container, e a resposta devolve o caminho que ficou — apagar mundo é na mão,
+de propósito.
+
+## Templates: acrescentar um jogo
+
+Um template é **dado, não código**: um arquivo TOML em
+`internal/templates/dados/`, embutido no binário. Ele descreve a imagem, os
+volumes, as variáveis de ambiente e **as perguntas que a tela faz**.
+
+```toml
+id = "minecraft"
+nome = "Minecraft (Java)"
+motor = "minecraft"                 # qual motor Go fala o protocolo
+imagem = "itzg/minecraft-server:latest"
+porta_interna = 25565
+wake_on_connect = true
+descoberta_jogadores = ["rcon", "log"]
+
+[[volume]]
+origem = "{dados}"                  # pasta do servidor no host
+destino = "/data"
+
+[env]
+MEMORY = "{memoria}"                # marcadores resolvidos na criação
+RCON_PASSWORD = "{rcon_senha}"
+WHITELIST = "{whitelist}"
+ONLINE_MODE = "TRUE"
+
+[[campo]]
+chave = "versao"
+rotulo = "Versão do Minecraft"
+tipo = "texto"
+padrao = "1.21.4"
+env = "VERSION"                     # resposta vira variável de ambiente
+```
+
+Cada campo manda a resposta para **`env`** (variável do container) ou
+**`atributo`** (campo do próprio servidor: `nome`, `memoria`, `porta_jogo`,
+`minutos_inatividade`, `whitelist`…).
+
+O ambiente fixo fica **no template**, nunca copiado para o banco: assim uma
+correção no template passa a valer para os servidores que já existem.
+
+O que ainda precisa de Go é o **motor** — o pedaço que fala o protocolo do jogo
+(saber se está pronto, ler jogadores, acordar ao conectar). Hoje só existe o
+motor `minecraft`; um template que peça outro motor é recusado com mensagem
+clara, em vez de subir um servidor que o painel não sabe acompanhar.
+
+## Tokens de API
+
+Para o que não é navegador (scripts, o cliente de um amigo, o servidor MCP da
+fase 2): **Configurações → tokens de acesso**. São nomeados, revogáveis e têm
+escopo:
+
+| escopo | pode |
+|---|---|
+| `ler` | ver estado, jogadores, logs |
+| `operar` | o acima + ligar, desligar, reiniciar |
+| `administrar` | tudo, inclusive criar e remover servidor |
+
+```sh
+curl -H "Authorization: Bearer pj_..." http://localhost:8099/api/servidores
+```
+
+O painel guarda só o hash; o valor aparece uma vez, na criação.
+
+## Windows
+
+```sh
+make exe     # dist/painel-jogos-windows-amd64.exe  (PE32+, ~14 MB)
+```
+
+Binário único, sem cgo (o driver de SQLite é Go puro) e com o frontend
+embutido. Precisa de **Docker Desktop com WSL2** rodando; se o Docker não
+responder, o painel diz isso em português em vez de cuspir stack trace. O
+endereço do Docker sai de `DOCKER_HOST` quando existe, então o
+`npipe:////./pipe/docker_engine` do Windows funciona sem mudar código.
+
+Testar de verdade no Windows ainda está pendente — aqui só se confirmou que o
+arquivo sai e que é PE32+.
+
+## Desenvolvimento
+
+Nada é instalado na máquina: Go e Node rodam em container.
+
+```sh
+make conferir    # gofmt + go vet + tsc + go test
+make teste       # só os testes
+make web-dev     # vite dev na 5180, com proxy para a API na 8099
+make build       # bin/painel (Linux)
+make exe         # dist/*.exe (Windows)
+```
+
+```
+cmd/painel            main, comandos (servir, semear, versao)
+internal/opcoes       porta e pasta de dados (flag/ambiente, padrão por SO)
+internal/modelo       o que é um servidor de jogo
+internal/templates    templates (TOML embutido) → spec de container
+internal/store        SQLite: servidores, sessões, eventos, tokens, ajustes
+internal/dockersvc    Docker pelo socket: criar, ligar, parar, recriar, logs
+internal/rcon         protocolo Source RCON
+internal/mcproto      o pedaço do protocolo do Minecraft usado pelo gateway
+internal/jogos        um motor por jogo (hoje: minecraft)
+internal/gerente      o cérebro: estado, sessões, inatividade, whitelist
+internal/gateway      escuta as portas de jogo (implementa gerente.Portaria)
+internal/web          API JSON, SSE, autenticação, frontend embutido
+web/                  Vite + React + TypeScript + Tailwind
+ferramentas/mcping.py cliente mínimo de Minecraft, para testar o gateway
+```
+
+A lógica mora nos pacotes internos e os handlers HTTP são cascas finas. Isso é
+de propósito: o servidor MCP da fase 2 vira outra casca sobre a mesma lógica,
+sem duplicar nada.
+
+### Testar o gateway sem um cliente de Minecraft
+
+```sh
+./ferramentas/mcping.py status localhost 25565          # lê o MOTD
+./ferramentas/mcping.py login  localhost 25565 Edu      # tenta entrar
+./ferramentas/mcping.py login  localhost 25565 Edu 769  # com protocolo 1.21.4
+```
+
+## Dados de demonstração
+
+Para olhar a interface preenchida sem esperar semanas de uso:
+
+```sh
+make seed          # 4 servidores, 8 jogadores, 5 semanas de sessões
+make seed-limpar   # apaga só o que é de demonstração
+```
+
+Os servidores de demonstração são **marcados** (id com prefixo `demo-` e uma
+flag no banco): o controlador nunca encosta no Docker por causa deles, e os
+botões ficam desabilitados. `make seed-limpar` filtra pelo prefixo e não toca
+em dado real — tem teste para isso.
+
+## Plano da fase 2
+
+Nada disso está implementado. Está escrito aqui para o desenho de hoje não
+atrapalhar depois.
+
+### Migrar os mundos que já existem
+`~/hd/jogos/minecraft` (37G), `~/hd/jogos/mine` (8G), `~/hd/jogos/dont-starve`
+(3,9G) e os dados do PufferPanel antigo. **Só depois de backup e do "ok" do
+Edu.** Nesta fase ninguém encostou neles.
+
+### Core Keeper e Don't Starve Together
+Um arquivo de template para cada, mais um motor para o protocolo deles.
+Atenção: os dois usam UDP, então o wake-on-connect por proxy TCP não se
+aplica igual — para eles o caminho provável é só "ligar pelo painel" na
+primeira versão. O `corekeeper.service` de hoje continua como está.
+
+### Mods pela tela
+O caminho é o próprio `itzg/minecraft-server`, que já faz quase tudo:
+
+- loader por `TYPE` (`FABRIC`, `FORGE`, `NEOFORGE`, `PAPER`…) + `VERSION`;
+- mods do **Modrinth** por `MODRINTH_PROJECTS` (lista de slugs) com
+  `MODRINTH_DOWNLOAD_DEPENDENCIES=required`. A API de busca do Modrinth é
+  pública e sem chave, então a tela pode ter busca de verdade;
+- modpack inteiro com `TYPE=MODRINTH` + `MODRINTH_MODPACK`;
+- CurseForge exige chave de API — fica como opção secundária, não padrão.
+
+Duas pegadinhas que a tela **tem** que deixar claras:
+
+1. **Mod de Fabric/Forge precisa estar no cliente de quem joga também.**
+   Plugin de Paper é só no servidor. Confundir isso é a causa número um de
+   "não consigo entrar".
+2. **O pack do cliente tem que casar a versão do jogo e do loader com a do
+   servidor.** Se divergir, o jogador não conecta.
+
+Por isso a tela de mods ganha **"Baixar pack do cliente (.mrpack)"**: um zip
+com `modrinth.index.json`, cada mod por URL + hash, que o Modrinth App, o
+Prism e o ATLauncher importam e instalam sozinhos. Tem que **filtrar pelo
+`client_side`/`server_side` que a API do Modrinth devolve** — mod só de
+servidor não entra no pack do cliente, senão quebra a entrada de quem importa.
+De preferência com um link para o amigo baixar sem precisar de conta no painel.
+
+A base para isso já está pronta: as variáveis de ambiente do container moram
+no banco, por servidor, como mapa editável, e **recriar container é operação
+de primeira classe** — com teste que prova que o mundo sobrevive à troca.
+
+### Servidor MCP
+No mesmo binário, rota `/mcp` (HTTP streamable), autenticado pelos tokens que
+já existem. Ferramentas: `listar_servidores`, `estado_servidor`, `ligar`,
+`desligar`, `buscar_mods`, `listar_mods`, `adicionar_mod`, `remover_mod`,
+`exportar_mrpack`, `rcon`, `ler_logs`, e `ler_arquivo`/`escrever_arquivo`
+**restritos** a subpastas seguras (`datapacks/`, `config/`) com caminho
+normalizado — sem `..` e sem escrever em `world/` cru.
+
+### Outros
+Backup automático com retenção, comando no Discord, e gráfico de uso por dia.

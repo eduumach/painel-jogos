@@ -9,15 +9,21 @@ import { dataHora, diaRelativo, duracao, hora } from "../formato";
 export function LinhasSessao({
   sessoes,
   mostrarServidor = true,
+  limite = 30,
 }: {
   sessoes: Sessao[];
   mostrarServidor?: boolean;
+  limite?: number;
 }) {
   if (sessoes.length === 0) return <Vazio>Nenhuma sessão ainda.</Vazio>;
 
+  const mostradas = sessoes.slice(0, limite);
+  const resto = sessoes.length - mostradas.length;
+
   return (
+    <>
     <ul className="divide-y divide-borda">
-      {sessoes.map((s) => (
+      {mostradas.map((s) => (
         <li
           key={s.id}
           className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2.5 first:pt-0 last:pb-0"
@@ -54,5 +60,11 @@ export function LinhasSessao({
         </li>
       ))}
     </ul>
+    {resto > 0 && (
+      <p className="pt-3 text-[12px] text-tenue">
+        mais {resto} {resto === 1 ? "sessão" : "sessões"} no histórico
+      </p>
+    )}
+    </>
   );
 }

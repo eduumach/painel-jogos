@@ -67,7 +67,7 @@ export function Jogadores() {
         <Card className="p-5">
           <Etiqueta>histórico de sessões</Etiqueta>
           <div className="mt-3">
-            <LinhasSessao sessoes={historico} />
+            <LinhasSessao sessoes={historico} limite={20} />
           </div>
         </Card>
       </div>

@@ -19,6 +19,7 @@ export interface Servidor {
   jogadores: string[];
   max_jogadores: number;
   vazio_ha_seg: number;
+  carencia_restante_seg: number;
   sempre_ligado: boolean;
   minutos_inatividade: number;
   minutos_carencia: number;

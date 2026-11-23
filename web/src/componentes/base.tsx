@@ -27,12 +27,16 @@ export function Botao({
   const base =
     "inline-flex h-9 items-center justify-center gap-1.5 rounded-lg px-3.5 " +
     "text-[13px] font-medium whitespace-nowrap transition-colors " +
-    "disabled:cursor-not-allowed disabled:opacity-40";
+    "disabled:cursor-not-allowed";
+  // Desabilitado vira contorno apagado em vez de bloco cinza: um botão preto
+  // com opacidade parece defeito, não "indisponível".
   const estilos: Record<VariacaoBotao, string> = {
     primario:
-      "bg-contraste text-contraste-tinta hover:opacity-85 active:opacity-75",
+      "bg-contraste text-contraste-tinta hover:opacity-85 active:opacity-75 " +
+      "disabled:border disabled:border-borda disabled:bg-transparent disabled:text-tenue",
     secundario:
-      "border border-borda text-tinta hover:bg-realce active:bg-elevada",
+      "border border-borda text-tinta hover:bg-realce active:bg-elevada " +
+      "disabled:text-tenue disabled:opacity-60",
   };
   return (
     <button

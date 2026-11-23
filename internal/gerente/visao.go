@@ -30,6 +30,10 @@ type VisaoServidor struct {
 	Jogadores    []string `json:"jogadores"`
 	MaxJogadores int      `json:"max_jogadores"`
 	VazioHaSeg   int64    `json:"vazio_ha_seg"`
+	// CarenciaRestanteSeg > 0 quando o servidor acabou de ligar e por isso
+	// não pode ser desligado ainda. A tela diz isso em vez de mostrar
+	// "vazio há 0s", que pareceria que o cronômetro travou.
+	CarenciaRestanteSeg int64 `json:"carencia_restante_seg"`
 
 	SempreLigado       bool     `json:"sempre_ligado"`
 	MinutosInatividade int      `json:"minutos_inatividade"`
@@ -104,6 +108,11 @@ func (g *Gerente) visaoDe(s *servidor) VisaoServidor {
 	}
 	if s.vazioDesde != nil {
 		v.VazioHaSeg = int64(time.Since(*s.vazioDesde).Seconds())
+	}
+	if s.estado == NoAr && !c.SempreLigado && !s.iniciadoEm.IsZero() {
+		if falta := c.Carencia() - time.Since(s.iniciadoEm); falta > 0 {
+			v.CarenciaRestanteSeg = int64(falta.Seconds())
+		}
 	}
 	return v
 }

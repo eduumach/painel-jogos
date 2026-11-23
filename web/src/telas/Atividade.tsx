@@ -56,7 +56,7 @@ export function Atividade() {
           <Vazio>Nada registrado ainda.</Vazio>
         ) : (
           <ul className="divide-y divide-borda">
-            {eventos.map((e) => (
+            {eventos.slice(0, 40).map((e) => (
               <li
                 key={e.id}
                 className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-2.5 first:pt-0 last:pb-0"
@@ -78,6 +78,11 @@ export function Atividade() {
               </li>
             ))}
           </ul>
+        )}
+        {eventos.length > 40 && (
+          <p className="pt-3 text-[12px] text-tenue">
+            mais {eventos.length - 40} eventos no histórico
+          </p>
         )}
       </Card>
     </>

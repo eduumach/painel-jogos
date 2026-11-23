@@ -213,7 +213,7 @@ func (g *Gerente) Criar(ctx context.Context, templateID, id string, respostas ma
 		return zero, err
 	}
 	s := g.buscar(srv.ID)
-	g.abrirPorta(ctx, s)
+	g.abrirPorta(s)
 	g.iniciarVigiaLog(g.ctx, s)
 
 	_ = g.st.Evento(srv.ID, "criado", fmt.Sprintf("do template %q, pasta %s", tpl.ID, srv.PastaDados))
@@ -324,7 +324,7 @@ func (g *Gerente) Editar(ctx context.Context, id string, mudar func(*modelo.Serv
 	// Mudou a porta: a escuta antiga sai e a nova entra.
 	if nova.PortaJogo != antes.PortaJogo && g.portaria != nil && !nova.Demo.Ativo {
 		g.portaria.Fechar(id)
-		g.abrirPorta(g.ctx, s)
+		g.abrirPorta(s)
 	}
 	// Ligou o "sempre ligado" com o servidor no chão? Sobe.
 	if nova.SempreLigado && !antes.SempreLigado {

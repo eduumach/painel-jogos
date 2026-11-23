@@ -179,10 +179,11 @@ func (t Template) Aplicar(id string, respostas map[string]string, raizDados stri
 		WakeOnConnect:      t.WakeOnConnect,
 		MinutosInatividade: t.MinutosInatividadePadrao,
 		MinutosCarencia:    t.MinutosCarenciaPadrao,
-		Env:                map[string]string{},
-	}
-	for k, v := range t.Env {
-		s.Env[k] = v
+		// Env guarda SÓ as respostas do usuário. O ambiente fixo do jogo fica
+		// no template e é mesclado na hora de montar o container — assim uma
+		// correção no template passa a valer para os servidores que já
+		// existem, em vez de ficar presa numa cópia no banco.
+		Env: map[string]string{},
 	}
 
 	for _, c := range t.Campos {

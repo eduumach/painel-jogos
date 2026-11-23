@@ -70,7 +70,7 @@ var servidoresDemo = []servidorDemo{
 		id: prefixoDemo + "mc-galera", nome: "Minecraft da Galera",
 		template: "minecraft", imagem: "itzg/minecraft-server:latest",
 		memoria: "4G", estado: "no_ar", uptimeSeg: 7140, memMB: 3180,
-		porta: 25565, inativo: 15,
+		porta: 25567, inativo: 15,
 		whitelist: []string{"Edu", "Rafa", "Bia", "Léo", "Nina", "Tuca"},
 		env: map[string]string{
 			"VERSION": "1.21.4", "TYPE": "PAPER", "MAX_PLAYERS": "12",
@@ -81,7 +81,7 @@ var servidoresDemo = []servidorDemo{
 		id: prefixoDemo + "mc-hardcore", nome: "Minecraft Hardcore",
 		template: "minecraft", imagem: "itzg/minecraft-server:latest",
 		memoria: "3G", estado: "subindo", uptimeSeg: 47, memMB: 1240,
-		porta: 25566, inativo: 10,
+		porta: 25568, inativo: 10,
 		whitelist: []string{"Edu", "Léo"},
 		env: map[string]string{
 			"VERSION": "1.21.4", "TYPE": "VANILLA", "HARDCORE": "TRUE",

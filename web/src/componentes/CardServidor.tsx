@@ -58,15 +58,21 @@ export function CardServidor({
         <Metrica rotulo="RAM">
           {s.mem_mb > 0 ? `${s.mem_mb.toFixed(0)} MB` : "—"}
         </Metrica>
-        {s.estado === "no_ar" && !s.sempre_ligado && s.vazio_ha_seg > 0 && (
-          <Metrica rotulo="vazio há">
-            {duracao(s.vazio_ha_seg)}
-            <span className="text-tenue">
-              {" "}
-              / {s.minutos_inatividade} min
-            </span>
+        {s.estado === "no_ar" && !s.sempre_ligado && s.carencia_restante_seg > 0 && (
+          <Metrica rotulo="carência">
+            {duracao(s.carencia_restante_seg)}
+            <span className="text-tenue"> sem desligar</span>
           </Metrica>
         )}
+        {s.estado === "no_ar" &&
+          !s.sempre_ligado &&
+          s.carencia_restante_seg === 0 &&
+          s.jogadores.length === 0 && (
+            <Metrica rotulo="vazio há">
+              {duracao(s.vazio_ha_seg)}
+              <span className="text-tenue"> / {s.minutos_inatividade} min</span>
+            </Metrica>
+          )}
       </dl>
 
       {s.erro && (

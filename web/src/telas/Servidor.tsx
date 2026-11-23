@@ -96,10 +96,12 @@ export function TelaServidor({
                 ? `${s.jogadores.length}${s.max_jogadores ? ` / ${s.max_jogadores}` : ""}`
                 : "—"}
             </Campo>
-            <Campo rotulo="vazio há">
-              {s.estado === "no_ar" && s.vazio_ha_seg > 0
-                ? duracao(s.vazio_ha_seg)
-                : "—"}
+            <Campo rotulo={s.carencia_restante_seg > 0 ? "carência" : "vazio há"}>
+              {s.estado !== "no_ar"
+                ? "—"
+                : s.carencia_restante_seg > 0
+                  ? `${duracao(s.carencia_restante_seg)} sem desligar`
+                  : duracao(s.vazio_ha_seg)}
             </Campo>
           </dl>
           <Acoes s={s} aoAgir={recarregar} className="mt-5" />
@@ -136,7 +138,7 @@ export function TelaServidor({
         <Card className="p-5">
           <Etiqueta>histórico de sessões</Etiqueta>
           <div className="mt-3">
-            <LinhasSessao sessoes={sessoes} mostrarServidor={false} />
+            <LinhasSessao sessoes={sessoes} mostrarServidor={false} limite={12} />
           </div>
         </Card>
 
