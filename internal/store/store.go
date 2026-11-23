@@ -53,6 +53,21 @@ CREATE TABLE IF NOT EXISTS servers (
   created_at         INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS mods (
+  server_id    TEXT NOT NULL,
+  slug         TEXT NOT NULL,
+  title        TEXT NOT NULL,
+  summary      TEXT NOT NULL DEFAULT '',
+  project_type TEXT NOT NULL DEFAULT 'mod',
+  client_side  TEXT NOT NULL DEFAULT '',
+  server_side  TEXT NOT NULL DEFAULT '',
+  icon_url     TEXT NOT NULL DEFAULT '',
+  source       TEXT NOT NULL DEFAULT 'modrinth',
+  added_at     INTEGER NOT NULL,
+  PRIMARY KEY (server_id, slug)
+);
+CREATE INDEX IF NOT EXISTS idx_mods_server ON mods(server_id, slug);
+
 CREATE TABLE IF NOT EXISTS sessions (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   server_id  TEXT NOT NULL,

@@ -98,6 +98,64 @@ deixando o acesso pelo Tailscale.
 
 ---
 
+## 3. Mods: lista no banco, aplicação só ao recriar o container
+
+**Onde no código:** `internal/manager/mods.go`, `internal/store/mods.go`
+
+Juntar ou tirar um mod mexe só no banco. A lista vira as variáveis
+`MODRINTH_PROJECTS` e `CURSEFORGE_FILES` do container, e **variável de
+ambiente só muda quando o container é criado** — por isso "aplicar" é uma
+recriação, e não um restart. O volume de dados é o mesmo, então o mundo e o
+histórico atravessam a troca.
+
+Guardar a lista no banco, e não só na variável, é o que permite saber de cada
+mod o título, o resumo e **de que lado ele roda** — informação que o pack do
+cliente precisa e que a variável de ambiente não carrega.
+
+## 4. O pack do cliente deixa de fora o que o cliente não roda
+
+**Onde no código:** `internal/mrpack/mrpack.go`
+
+Um `.mrpack` com um mod de servidor dentro quebra a importação de quem
+instala. Por isso o pack sai filtrado por `client_side`, e plugin de Paper
+nunca entra.
+
+Mod do **CurseForge** também fica de fora, por outro motivo: o `.mrpack`
+carrega URLs de download, e a licença do CurseForge não permite redistribuir
+os arquivos assim. O painel diz isso na tela em vez de gerar um pack quebrado.
+
+A versão do loader entra em `dependencies`. Para Fabric ela vem do
+`meta.fabricmc.net`; para Forge e NeoForge o pack sai sem fixar o loader e o
+launcher pergunta na hora de importar — resolver isso exigiria falar com mais
+dois serviços de versão, e o ganho não paga por enquanto.
+
+## 5. CurseForge é opcional e a chave é de cada instalação
+
+**Onde no código:** `internal/curseforge/`, `internal/store/settings.go`
+
+O Modrinth tem API aberta; o CurseForge exige chave. Em vez de deixar o
+projeto preso a uma chave nossa, cada instalação põe a sua em Configurações.
+A chave fica no banco, vai para o container como `CF_API_KEY` e **nunca volta
+para a tela** — a interface só aprende se existe uma ou não.
+
+## 6. O MCP só enxerga datapacks/ e config/
+
+**Onde no código:** `internal/mcp/paths.go`
+
+O MCP existe para montar datapack de história pelo chat, e isso pede escrita
+em disco. Dar escrita solta na pasta do servidor seria dar `world/level.dat`
+e `server.properties` para qualquer token.
+
+As duas únicas raízes são `datapacks/` e `config/`. `datapacks/` é **mapeado
+para dentro do mundo** (`<level>/datapacks/`), que é onde o Minecraft procura
+— assim o chat escreve onde funciona sem que o resto do mundo fique exposto.
+Caminho absoluto, `..` e link simbólico apontando para fora são recusados: o
+caminho é normalizado e o ancestral mais profundo que existe é resolvido com
+`EvalSymlinks` antes de conferir se ainda está dentro.
+
+Cada ferramenta declara o escopo que exige: ler aceita o escopo menor,
+qualquer coisa que muda estado pede `admin`.
+
 ## Decisões curtas, registradas no próprio código
 
 Estas cabem em uma ou duas linhas e ficam ao lado do código que elas explicam,
@@ -114,6 +172,8 @@ que é onde são úteis. A lista existe para saber que elas estão lá:
 | devolver ao cliente o mesmo número de protocolo evita o "versão incompatível" vermelho | `internal/mcproto/mcproto.go` |
 | o `]: ` no parse de log evita confundir chat com entrada de jogador | `internal/games/minecraft.go` |
 | sem `WriteTimeout` no servidor HTTP, porque o SSE é uma resposta que não acaba | `cmd/panel/main.go` |
+| o token do pack vai na URL porque link de download não manda cabeçalho | `internal/web/mrpack.go` |
+| User-Agent genérico nas chamadas ao Modrinth, sem nada de pessoal | `internal/modrinth/modrinth.go` |
 | uma conexão só no SQLite (modernc não gosta de escrita concorrente) | `internal/store/store.go` |
 
 Para o que é operação — como subir, como atualizar, onde fica cada coisa — o

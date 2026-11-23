@@ -191,6 +191,7 @@ func (s *Store) DeleteDemo(prefix string) (int64, error) {
 	var total int64
 	for _, q := range []string{
 		`DELETE FROM sessions WHERE server_id LIKE ?`,
+		`DELETE FROM mods     WHERE server_id LIKE ?`,
 		`DELETE FROM events   WHERE server_id LIKE ?`,
 		`DELETE FROM servers  WHERE id        LIKE ?`,
 	} {

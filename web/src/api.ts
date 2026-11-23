@@ -111,6 +111,43 @@ export interface Template {
   fields: TemplateField[];
 }
 
+export interface Loader {
+  id: string;
+  project_type: string;
+  label: string;
+  client_needs: boolean;
+}
+
+export interface ModSetup {
+  loader: Loader;
+  game_version: string;
+  supports_mods: boolean;
+  server_type: string;
+  modpack: string;
+}
+
+export interface Mod {
+  slug: string;
+  title: string;
+  summary: string;
+  project_type: string;
+  client_side: string;
+  server_side: string;
+  icon_url: string;
+  source: string;
+}
+
+export interface ModHit {
+  slug: string;
+  title: string;
+  description: string;
+  downloads: number;
+  client_side: string;
+  server_side: string;
+  project_type: string;
+  icon_url: string;
+}
+
 export interface Me {
   configured: boolean;
   authenticated: boolean;
@@ -206,6 +243,47 @@ export const api = {
 
   action: (id: string, action: Action) =>
     request<Server>(`/api/servers/${id}/${action}`, { method: "POST" }),
+
+  mods: (id: string) =>
+    request<{ setup: ModSetup; mods: Mod[] | null }>(`/api/servers/${id}/mods`),
+
+  searchMods: (id: string, q: string, source = "modrinth") =>
+    request<{ results: ModHit[] | null; source: string }>(
+      `/api/servers/${id}/mods/search?q=${encodeURIComponent(q)}&source=${source}`,
+    ),
+
+  addMod: (id: string, slug: string, source = "modrinth") =>
+    request<Mod>(`/api/servers/${id}/mods`, {
+      method: "POST",
+      ...bodyOf({ slug, source }),
+    }),
+
+  curseForge: () => request<{ configured: boolean }>("/api/curseforge"),
+
+  setCurseForgeKey: (api_key: string) =>
+    request<{ configured: boolean }>("/api/curseforge", {
+      method: "POST",
+      ...bodyOf({ api_key }),
+    }),
+
+  removeMod: (id: string, slug: string) =>
+    request<{ ok: boolean }>(`/api/servers/${id}/mods/${encodeURIComponent(slug)}`, {
+      method: "DELETE",
+    }),
+
+  applyMods: (id: string) =>
+    request<Server>(`/api/servers/${id}/mods/apply`, { method: "POST" }),
+
+  setModpack: (id: string, modpack: string) =>
+    request<{ setup: ModSetup }>(`/api/servers/${id}/modpack`, {
+      method: "POST",
+      ...bodyOf({ modpack }),
+    }),
+
+  packLink: (id: string) =>
+    request<{ url: string; warning: string }>(`/api/servers/${id}/pack-link`, {
+      method: "POST",
+    }),
 
   rconPassword: (id: string) =>
     request<{ rcon_password: string }>(`/api/servers/${id}/rcon-password`),

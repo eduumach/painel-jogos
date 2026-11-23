@@ -48,6 +48,7 @@ export function Settings({
         </Card>
 
         <ChangePassword />
+        <CurseForgeCard />
         <TokensCard />
 
         <Card className="p-5">
@@ -357,6 +358,89 @@ function TokensCard() {
           <Notice>Nenhum token criado ainda.</Notice>
         </div>
       )}
+    </Card>
+  );
+}
+
+function CurseForgeCard() {
+  const [configured, setConfigured] = useState(false);
+  const [key, setKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  async function refresh() {
+    try {
+      const r = await api.curseForge();
+      setConfigured(r.configured);
+    } catch {
+      setConfigured(false);
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  async function save(remove: boolean) {
+    setSaving(true);
+    setError("");
+    setSaved(false);
+    try {
+      const r = await api.setCurseForgeKey(remove ? "" : key);
+      setConfigured(r.configured);
+      setKey("");
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="p-5">
+      <Label>chave do CurseForge</Label>
+      <p className="mt-2 text-[12.5px] leading-relaxed text-fraco">
+        O Modrinth é aberto e já funciona. O CurseForge exige uma chave de API
+        por instalação — pegue a sua em{" "}
+        <code className="font-mono">console.curseforge.com</code> e cole aqui.
+        O painel guarda a chave no banco e passa para o container; ela nunca
+        volta para a tela.
+      </p>
+      <p className="mt-2 text-[12.5px] text-fraco">
+        Situação:{" "}
+        {configured ? (
+          <strong className="text-noar">chave definida</strong>
+        ) : (
+          <strong className="text-tenue">sem chave — só Modrinth</strong>
+        )}
+      </p>
+      <div className="mt-3 flex flex-wrap items-end gap-2">
+        <div className="min-w-[18rem] flex-1">
+          <TextField
+            label="chave de API"
+            type="password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder="$2a$10$..."
+          />
+        </div>
+        <Button variant="primary" loading={saving} disabled={!key} onClick={() => save(false)}>
+          Salvar
+        </Button>
+        {configured && (
+          <Button loading={saving} onClick={() => save(true)}>
+            Tirar
+          </Button>
+        )}
+      </div>
+      {saved && <p className="mt-2 text-[12.5px] text-noar">guardada</p>}
+      {error && <p className="mt-2 text-[12.5px] text-alerta">{error}</p>}
+      <p className="mt-3 text-[12px] text-tenue">
+        Mod do CurseForge não entra no pack .mrpack do cliente: a licença deles
+        não deixa redistribuir o arquivo por link.
+      </p>
     </Card>
   );
 }

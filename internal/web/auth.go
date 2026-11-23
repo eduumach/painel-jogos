@@ -147,6 +147,11 @@ func (s *Server) require(scope string, h http.HandlerFunc) http.HandlerFunc {
 func (s *Server) tokenFromRequest(r *http.Request) (store.Token, bool) {
 	cab := r.Header.Get("Authorization")
 	if cab == "" {
+		// A download link opened in a browser cannot send a header, so the
+		// pack route accepts the token in the query string instead.
+		if q := r.URL.Query().Get("token"); q != "" {
+			return s.g.Store().CheckToken(q)
+		}
 		return store.Token{}, false
 	}
 	partes := strings.SplitN(cab, " ", 2)

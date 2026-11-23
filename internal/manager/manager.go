@@ -8,9 +8,11 @@ import (
 	"sync"
 	"time"
 
+	"painel-jogos/internal/curseforge"
 	"painel-jogos/internal/dockersvc"
 	"painel-jogos/internal/games"
 	"painel-jogos/internal/model"
+	"painel-jogos/internal/modrinth"
 	"painel-jogos/internal/options"
 	"painel-jogos/internal/store"
 	"painel-jogos/internal/templates"
@@ -66,6 +68,8 @@ type Manager struct {
 	op       options.Options
 	st       *store.Store
 	dk       *dockersvc.Client
+	mr       *modrinth.Client
+	cf       *curseforge.Client
 	portaria PortKeeper
 
 	ctx context.Context
@@ -83,6 +87,8 @@ func New(op options.Options, st *store.Store, dk *dockersvc.Client) (*Manager, e
 		op:          op,
 		st:          st,
 		dk:          dk,
+		mr:          modrinth.New(),
+		cf:          curseforge.New(),
 		servers:     map[string]*serverState{},
 		subscribers: map[chan struct{}]struct{}{},
 		ctx:         context.Background(),

@@ -6,12 +6,15 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"painel-jogos/internal/games"
 	"painel-jogos/internal/model"
+	"painel-jogos/internal/rcon"
 	"painel-jogos/internal/templates"
 )
 
@@ -597,4 +600,19 @@ func (g *Manager) RecreateServer(ctx context.Context, id, reason string) error {
 		g.notify()
 	}()
 	return nil
+}
+
+func (g *Manager) Rcon(ctx context.Context, id, command string) (string, error) {
+	s := g.find(id)
+	if s == nil {
+		return "", fmt.Errorf("servidor %q não existe", id)
+	}
+	s.mu.RLock()
+	cfg, ip, state := s.cfg, s.ip, s.state
+	s.mu.RUnlock()
+	if state != Running || ip == "" {
+		return "", fmt.Errorf("o servidor %q não está no ar", id)
+	}
+	return rcon.Command(net.JoinHostPort(ip, strconv.Itoa(cfg.RconPort)),
+		cfg.RconPassword, command, 10*time.Second)
 }

@@ -5,7 +5,10 @@ import (
 	"strconv"
 )
 
-const KeyPasswordHash = "password_hash"
+const (
+	KeyPasswordHash     = "password_hash"
+	KeyCurseForgeAPIKey = "curseforge_api_key"
+)
 
 func (s *Store) Setting(key string) (string, bool, error) {
 	var v string

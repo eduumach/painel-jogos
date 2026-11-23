@@ -24,6 +24,9 @@ um motor por protocolo); Core Keeper e Don't Starve entram na fase 2.
 - [Segurança](#segurança)
 - [Onde fica cada coisa](#onde-fica-cada-coisa)
 - [Templates: acrescentar um jogo](#templates-acrescentar-um-jogo)
+- [Mods](#mods)
+- [Pack do cliente (.mrpack)](#pack-do-cliente-mrpack)
+- [Servidor MCP](#servidor-mcp)
 - [Tokens de API](#tokens-de-api)
 - [Windows](#windows)
 - [Desenvolvimento](#desenvolvimento)
@@ -291,6 +294,7 @@ escopo:
 
 | escopo | pode |
 |---|---|
+| `pack` | só baixar o `.mrpack` de um servidor (é o link que se manda para a galera) |
 | `read` | ver estado, jogadores, logs |
 | `operate` | o acima + ligar, desligar, reiniciar |
 | `admin` | tudo, inclusive criar e remover servidor |
@@ -315,6 +319,77 @@ endereço do Docker sai de `DOCKER_HOST` quando existe, então o
 
 Testar de verdade no Windows ainda está pendente — aqui só se confirmou que o
 arquivo sai e que é PE32+.
+
+## Mods
+
+Aba **Mods** no detalhe do servidor. Ela só liga quando o tipo do servidor
+aceita mod — `FABRIC`, `FORGE`, `NEOFORGE`, `QUILT` (mods) ou `PAPER`,
+`SPIGOT`, `PURPUR` (plugins). Em `VANILLA` a aba explica o que trocar.
+
+A busca é no **Modrinth** (aberta, sem chave) e já vem filtrada pelo loader e
+pela versão do servidor. Cada resultado mostra se o mod é de cliente, de
+servidor ou dos dois — e é isso que decide o que vai para o pack dos
+jogadores.
+
+Juntar e tirar mod só mexe no banco. **Aplicar** escreve
+`MODRINTH_PROJECTS` com `MODRINTH_DOWNLOAD_DEPENDENCIES=required` e
+**recria o container**: o servidor reinicia, o mundo e o histórico ficam.
+
+Em vez da lista manual dá para apontar um **modpack inteiro** do Modrinth, o
+que troca o tipo para `MODRINTH` e usa `MODRINTH_MODPACK`.
+
+> Mod de Fabric/Forge **também precisa estar no cliente de quem joga**, na
+> mesma versão de jogo e de loader. Plugin de Paper é só no servidor. A tela
+> diz isso em cada caso.
+
+### CurseForge
+
+O Modrinth funciona de imediato. O CurseForge exige **uma chave de API por
+instalação**: pegue a sua em `console.curseforge.com` e cole em
+**Configurações → chave do CurseForge**. Com a chave, a busca ganha o botão
+CurseForge e o painel passa `CURSEFORGE_FILES` + `CF_API_KEY` para o
+container.
+
+Mod do CurseForge **não entra no `.mrpack`**: a licença deles não permite
+redistribuir o arquivo por link.
+
+## Pack do cliente (.mrpack)
+
+Na aba Mods, **Baixar pack do cliente (.mrpack)** gera o zip com
+`modrinth.index.json`, cada mod por URL e hash, na mesma versão de jogo e
+loader do servidor. O que roda só no servidor fica de fora — um mod de
+servidor dentro do pack quebra a importação de quem instala.
+
+**Link para a galera** cria um token de escopo `pack`: ele só serve para
+baixar aquele pack, é o único lugar onde o token vai na URL (um link aberto
+no navegador não manda cabeçalho), e dá para revogar em Configurações.
+
+O pack importa no Modrinth App, no Prism e no ATLauncher.
+
+## Servidor MCP
+
+O painel expõe um servidor MCP em `/mcp` (HTTP streamable), no mesmo binário,
+autenticado por token. Para registrar num Claude Code:
+
+```sh
+claude mcp add --transport http painel-jogos \
+  http://100.64.242.108:8099/mcp \
+  --header "Authorization: Bearer pj_SEU_TOKEN_AQUI"
+```
+
+O token sai de **Configurações → tokens de acesso**. O escopo manda:
+
+| escopo | ferramentas |
+|---|---|
+| `read` | `list_servers`, `server_status`, `search_mods`, `list_mods`, `export_mrpack`, `read_file`, `read_logs` |
+| `operate` | o acima + `start_server`, `stop_server` |
+| `admin` | tudo + `add_mod`, `remove_mod`, `write_file`, `rcon` |
+
+`read_file` e `write_file` só enxergam **`datapacks/`** e **`config/`**.
+Caminho absoluto, `..` e link simbólico para fora são recusados, e `world/`
+cru está fora do alcance — `datapacks/` é mapeado para dentro do mundo, que é
+onde o Minecraft procura. É isso que deixa montar datapack de história pelo
+chat e dar `/reload` por RCON em seguida.
 
 ## Padrão do projeto: código em inglês, interface em português
 
@@ -412,58 +487,23 @@ flag no banco): o controlador nunca encosta no Docker por causa deles, e os
 botões ficam desabilitados. `make seed-clear` filtra pelo prefixo e não toca
 em dado real — tem teste para isso (`TestDeleteDemoLeavesRealData`).
 
-## Plano da fase 2
-
-Nada disso está implementado. Está escrito aqui para o desenho de hoje não
-atrapalhar depois.
+## O que ainda não foi feito
 
 ### Migrar os mundos que já existem
 `~/hd/jogos/minecraft` (37G), `~/hd/jogos/mine` (8G), `~/hd/jogos/dont-starve`
 (3,9G) e os dados do PufferPanel antigo. **Só depois de backup e do "ok" do
-Edu.** Nesta fase ninguém encostou neles.
+Edu.** Até aqui ninguém encostou neles.
 
 ### Core Keeper e Don't Starve Together
 Um arquivo de template para cada, mais um motor para o protocolo deles.
 Atenção: os dois usam UDP, então o wake-on-connect por proxy TCP não se
 aplica igual — para eles o caminho provável é só "ligar pelo painel" na
-primeira versão. O `corekeeper.service` de hoje continua como está.
+primeira versão.
 
-### Mods pela tela
-O caminho é o próprio `itzg/minecraft-server`, que já faz quase tudo:
-
-- loader por `TYPE` (`FABRIC`, `FORGE`, `NEOFORGE`, `PAPER`…) + `VERSION`;
-- mods do **Modrinth** por `MODRINTH_PROJECTS` (lista de slugs) com
-  `MODRINTH_DOWNLOAD_DEPENDENCIES=required`. A API de busca do Modrinth é
-  pública e sem chave, então a tela pode ter busca de verdade;
-- modpack inteiro com `TYPE=MODRINTH` + `MODRINTH_MODPACK`;
-- CurseForge exige chave de API — fica como opção secundária, não padrão.
-
-Duas pegadinhas que a tela **tem** que deixar claras:
-
-1. **Mod de Fabric/Forge precisa estar no cliente de quem joga também.**
-   Plugin de Paper é só no servidor. Confundir isso é a causa número um de
-   "não consigo entrar".
-2. **O pack do cliente tem que casar a versão do jogo e do loader com a do
-   servidor.** Se divergir, o jogador não conecta.
-
-Por isso a tela de mods ganha **"Baixar pack do cliente (.mrpack)"**: um zip
-com `modrinth.index.json`, cada mod por URL + hash, que o Modrinth App, o
-Prism e o ATLauncher importam e instalam sozinhos. Tem que **filtrar pelo
-`client_side`/`server_side` que a API do Modrinth devolve** — mod só de
-servidor não entra no pack do cliente, senão quebra a entrada de quem importa.
-De preferência com um link para o amigo baixar sem precisar de conta no painel.
-
-A base para isso já está pronta: as variáveis de ambiente do container moram
-no banco, por servidor, como mapa editável, e **recriar container é operação
-de primeira classe** — com teste que prova que o mundo sobrevive à troca.
-
-### Servidor MCP
-No mesmo binário, rota `/mcp` (HTTP streamable), autenticado pelos tokens que
-já existem. Ferramentas: `listar_servidores`, `estado_servidor`, `ligar`,
-`desligar`, `buscar_mods`, `listar_mods`, `adicionar_mod`, `remover_mod`,
-`exportar_mrpack`, `rcon`, `ler_logs`, e `ler_arquivo`/`escrever_arquivo`
-**restritos** a subpastas seguras (`datapacks/`, `config/`) com caminho
-normalizado — sem `..` e sem escrever em `world/` cru.
+### Mods
+- Escolher mods já na tela de criação do servidor, não só depois.
+- Fixar a versão de cada mod (hoje o itzg pega a mais nova que serve).
+- Fixar a versão do loader no `.mrpack` para Forge e NeoForge.
 
 ### Outros
 Backup automático com retenção, comando no Discord, e gráfico de uso por dia.

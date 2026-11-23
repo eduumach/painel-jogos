@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"painel-jogos/internal/manager"
+	"painel-jogos/internal/mcp"
 	"painel-jogos/internal/model"
 	"painel-jogos/internal/store"
 	"painel-jogos/internal/templates"
@@ -64,6 +65,18 @@ func (s *Server) routes() error {
 	m.HandleFunc("GET /api/servers/{id}/sessions", s.require(store.ScopeRead, s.getSessions))
 	m.HandleFunc("GET /api/servers/{id}/rcon-password", s.requireAdmin(s.getRconPassword))
 
+	m.HandleFunc("GET /api/servers/{id}/mods", s.require(store.ScopeRead, s.getMods))
+	m.HandleFunc("GET /api/servers/{id}/mods/search", s.require(store.ScopeRead, s.getModSearch))
+	m.HandleFunc("POST /api/servers/{id}/mods", s.requireAdmin(s.postMod))
+	m.HandleFunc("DELETE /api/servers/{id}/mods/{slug}", s.requireAdmin(s.deleteMod))
+	m.HandleFunc("POST /api/servers/{id}/mods/apply", s.requireAdmin(s.postApplyMods))
+	m.HandleFunc("POST /api/servers/{id}/modpack", s.requireAdmin(s.postModpack))
+	m.HandleFunc("GET /api/servers/{id}/mrpack", s.require(store.ScopePack, s.getMrpack))
+	m.HandleFunc("POST /api/servers/{id}/pack-link", s.requireAdmin(s.postPackLink))
+
+	m.HandleFunc("GET /api/curseforge", s.require(store.ScopeRead, s.getCurseForge))
+	m.HandleFunc("POST /api/curseforge", s.requireAdmin(s.postCurseForge))
+
 	m.HandleFunc("GET /api/tokens", s.requireAdmin(s.getTokens))
 	m.HandleFunc("POST /api/tokens", s.requireAdmin(s.postToken))
 	m.HandleFunc("DELETE /api/tokens/{id}", s.requireAdmin(s.deleteToken))
@@ -72,6 +85,8 @@ func (s *Server) routes() error {
 	m.HandleFunc("GET /api/events", s.require(store.ScopeRead, s.getEvents))
 	m.HandleFunc("GET /api/system", s.require(store.ScopeRead, s.getSystem))
 	m.HandleFunc("GET /api/stream", s.require(store.ScopeRead, s.getStream))
+
+	m.Handle("/mcp", mcp.New(mcpPanel{s}, s.mcpScope, "painel-jogos", Version))
 
 	assets, err := s.frontendFiles()
 	if err != nil {

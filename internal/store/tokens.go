@@ -12,12 +12,13 @@ import (
 )
 
 const (
+	ScopePack    = "pack"
 	ScopeRead    = "read"
 	ScopeOperate = "operate"
 	ScopeAdmin   = "admin"
 )
 
-var scopeRank = map[string]int{ScopeRead: 1, ScopeOperate: 2, ScopeAdmin: 3}
+var scopeRank = map[string]int{ScopePack: 1, ScopeRead: 2, ScopeOperate: 3, ScopeAdmin: 4}
 
 func ValidScope(s string) bool { _, ok := scopeRank[s]; return ok }
 
@@ -48,8 +49,8 @@ func (s *Store) CreateToken(name, scope string) (Token, string, error) {
 		return Token{}, "", fmt.Errorf("o token precisa de um nome")
 	}
 	if !ValidScope(scope) {
-		return Token{}, "", fmt.Errorf("escopo %q inválido (use %s, %s ou %s)",
-			scope, ScopeRead, ScopeOperate, ScopeAdmin)
+		return Token{}, "", fmt.Errorf("escopo %q inválido (use %s, %s, %s ou %s)",
+			scope, ScopePack, ScopeRead, ScopeOperate, ScopeAdmin)
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

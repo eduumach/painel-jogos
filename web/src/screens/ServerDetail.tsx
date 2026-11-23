@@ -16,6 +16,7 @@ import {
   Empty,
 } from "../components/base";
 import { SessionList } from "../components/SessionList";
+import { ModsPanel } from "../components/ModsPanel";
 import { duration } from "../format";
 import type { AppState } from "../api";
 
@@ -27,6 +28,7 @@ export function ServerDetail({
   reload: () => void;
 }) {
   const { id = "" } = useParams();
+  const [tab, setTab] = useState<"overview" | "mods">("overview");
   const s = state?.servers.find((x) => x.id === id);
   const [sessions, setSessions] = useState<Session[]>([]);
 
@@ -67,10 +69,34 @@ export function ServerDetail({
         }
       />
 
-      <div className="grid gap-4">
+      <nav className="mb-5 flex gap-1 border-b border-borda">
+        {(
+          [
+            ["overview", "Visão geral"],
+            ["mods", "Mods"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            onClick={() => setTab(key)}
+            className={[
+              "-mb-px border-b-2 px-3 pb-2 text-[13px] transition-colors",
+              tab === key
+                ? "border-tinta font-medium text-tinta"
+                : "border-transparent text-fraco hover:text-tinta",
+            ].join(" ")}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "mods" && <ModsPanel s={s} onChanged={reload} />}
+
+      <div className={tab === "overview" ? "grid gap-4" : "hidden"}>
         {s.demo && (
           <Notice>
-            Server de demonstração: existe só to mostrar a interface
+            Servidor de demonstração: existe só para mostrar a interface
             preenchida. O controlador não liga container por causa dele.
           </Notice>
         )}

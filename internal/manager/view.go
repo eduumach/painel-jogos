@@ -8,6 +8,7 @@ import (
 	"painel-jogos/internal/dockersvc"
 	"painel-jogos/internal/games"
 	"painel-jogos/internal/model"
+	"painel-jogos/internal/modrinth"
 	"painel-jogos/internal/store"
 	"painel-jogos/internal/templates"
 )
@@ -256,6 +257,8 @@ func (g *Manager) notify() {
 func (g *Manager) Store() *store.Store { return g.st }
 
 func (g *Manager) Docker() *dockersvc.Client { return g.dk }
+
+func (g *Manager) Modrinth() *modrinth.Client { return g.mr }
 
 func round1(v float64) float64 { return float64(int64(v*10+0.5)) / 10 }
 
