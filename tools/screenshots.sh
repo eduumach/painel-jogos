@@ -15,12 +15,16 @@ OUT_DIR=${OUT_DIR:-$ROOT/docs/screenshots}
 URL=${PANEL_URL:-http://127.0.0.1:8099}
 PASSWORD=${PANEL_PASSWORD:-}
 
-if [ -z "$PASSWORD" ]; then
+if [ -z "$PASSWORD" ] && [ -t 0 ]; then
   printf 'senha do painel: '
   stty -echo 2>/dev/null || true
   read -r PASSWORD
   stty echo 2>/dev/null || true
   echo
+fi
+if [ -z "$PASSWORD" ]; then
+  echo "falta a senha do painel: rode com PANEL_PASSWORD='...' $0" >&2
+  exit 2
 fi
 
 mkdir -p "$OUT_DIR"

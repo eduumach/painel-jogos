@@ -8,6 +8,10 @@ import puppeteer from "puppeteer-core";
 
 const BASE = process.env.PANEL_URL ?? "http://127.0.0.1:8099";
 const PASSWORD = process.env.PANEL_PASSWORD ?? "";
+if (!PASSWORD) {
+  console.error("falta PANEL_PASSWORD: a senha do painel vem do ambiente, nunca do código");
+  process.exit(2);
+}
 const PORT = process.env.TEST_PORT ?? "25570";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
