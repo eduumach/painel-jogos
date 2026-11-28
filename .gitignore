@@ -12,3 +12,10 @@
 *.db
 *.db-shm
 *.db-wal
+
+# secrets, logs and editor/OS clutter
+.env
+.env.*
+*.log
+node_modules/
+.DS_Store
